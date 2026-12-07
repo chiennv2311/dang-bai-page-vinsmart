@@ -1,0 +1,55 @@
+# Apps Script -> Git. Chạy tay khi bạn đã sửa code trực tiếp trong editor GAS.
+# Kéo code về và mở Pull Request để không ghi đè main một cách mù quáng.
+name: Kéo code từ Apps Script về
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 23:17 UTC = 06:17 giờ Việt Nam, mỗi thứ Hai — phát hiện lệch code âm thầm
+    - cron: '17 23 * * 0'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cài clasp
+        run: npm install -g @google/clasp@3.4.1
+
+      - name: Ghi thông tin xác thực từ secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$CLASP_JSON" ]; then
+            echo "::error::Thiếu secret CLASPRC_JSON hoặc CLASP_JSON."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '%s' "$CLASP_JSON"   > "$GITHUB_WORKSPACE/.clasp.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Pull từ Apps Script
+        run: clasp pull --force
+
+      - name: Mở PR nếu có thay đổi
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: sync/tu-gas
+          title: 'Sync: code sửa trực tiếp trên Apps Script editor'
+          body: |
+            Workflow `pull-from-gas` phát hiện code trên project Apps Script
+            khác với `main`. Đây là thay đổi bạn đã sửa tay trong editor.
+
+            Xem diff, nếu đúng thì merge để Git trở lại là bản gốc duy nhất.
+          commit-message: 'sync: kéo code từ Apps Script editor về'
+          delete-branch: true

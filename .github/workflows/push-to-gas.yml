@@ -1,0 +1,56 @@
+# Git -> Apps Script. Mỗi commit vào main sẽ đẩy code lên project GAS.
+name: Đẩy code lên Apps Script
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - '.claspignore'
+      - '.github/workflows/push-to-gas.yml'
+  workflow_dispatch:
+    inputs:
+      tao_version:
+        description: 'Tạo version bất biến sau khi push'
+        type: boolean
+        default: false
+
+concurrency:
+  group: gas-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Cài clasp
+        run: npm install -g @google/clasp@3.4.1
+
+      - name: Ghi thông tin xác thực từ secrets
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+        run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$CLASP_JSON" ]; then
+            echo "::error::Thiếu secret CLASPRC_JSON hoặc CLASP_JSON. Xem hướng dẫn trong README."
+            exit 1
+          fi
+          printf '%s' "$CLASPRC_JSON" > "$HOME/.clasprc.json"
+          printf '%s' "$CLASP_JSON"   > "$GITHUB_WORKSPACE/.clasp.json"
+          chmod 600 "$HOME/.clasprc.json"
+
+      - name: Kiểm tra danh sách file sẽ push
+        run: clasp show-file-status
+
+      - name: Push lên Apps Script
+        run: clasp push --force
+
+      - name: Tạo version
+        if: inputs.tao_version
+        run: clasp create-version "CI ${{ github.sha }}"

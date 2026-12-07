@@ -1,0 +1,82 @@
+# Kiến trúc hệ thống
+
+## Framework: ETL + Content Pipeline 6 lớp
+
+Mỗi lớp tách rời, thay được từng mảnh mà không đập cả hệ thống.
+
+| Lớp | Chức năng | Tiêu chí "chạy đúng" |
+|---|---|---|
+| L1 Ingest | Hút tin từ nhóm Zalo | % tin trong nhóm bắt được |
+| L2 Store | Lưu thô, chống trùng | 0 tin mất, 0 tin đăng 2 lần |
+| L3 Extract | Bóc trường (toà, DT, PN, giá, hướng...) | % trường bóc đúng |
+| L4 Compose | Soạn bài theo template + AI | % bài duyệt được mà không phải sửa |
+| L5 Publish | Đăng fanpage + xếp lịch | số bài/ngày, đúng giờ vàng |
+| L6 Measure | Reach / tương tác / inbox theo từng bài | inbox/bài, CPL |
+
+**Tiêu chí đánh giá cả hệ:** số tin hàng thu được/ngày · số bài đăng/ngày · số inbox/bài · **thời gian người thật phải bỏ ra mỗi ngày (mục tiêu < 10 phút)**.
+
+## Giới hạn kỹ thuật đã xác minh
+
+### Zalo không cho nghe toàn bộ nhóm
+
+**Zalo Bot API (chính thống, có token + webhook):** tính năng nhóm còn ở Beta, và bot **chỉ nhận tin nhắn có @mention bot hoặc reply bot**. Không có cơ chế nghe thụ động toàn bộ nhóm. Payload phân biệt qua `message.chat.chat_type` (`PRIVATE` / `GROUP`), ID nhóm ở `message.chat.id`. Long polling (`getUpdates`) và webhook loại trừ nhau — đăng ký webhook thì `getUpdates` ngừng hoạt động.
+
+**zca-js / zalo-api (không chính thống):** giả lập Zalo Web bằng cookie tài khoản cá nhân, nghe được mọi tin nhóm, phân biệt qua `ThreadType`. Chính tác giả cảnh báo **có thể bị khoá/ban tài khoản**.
+
+### Apps Script không giữ kết nối thường trực
+
+GAS chạy theo request (`doPost`) hoặc theo trigger định kỳ, không giữ được websocket. Vì vậy:
+
+> **Apps Script là bộ não (L2→L6), không thể là cái tai (L1).**
+
+Mọi phương án nghe liên tục đều cần cầu nối ngoài GAS: VPS, Cloud Run, hoặc một máy Android cắm sạc.
+
+### Facebook thì thuận
+
+Graph API hiện tại **v27.0** (04/11/2026). Đăng text/link qua `POST /{page-id}/feed`, ảnh qua `POST /{page-id}/photos` (tối đa 10MB/ảnh). Hẹn giờ bằng `published=false` + `scheduled_publish_time`. Cần Page Access Token với `pages_manage_posts` + `pages_read_engagement` + `pages_show_list`. `UrlFetchApp` gọi được thẳng.
+
+Graph API **chỉ** đăng được lên Page — không đăng lên profile cá nhân, và đăng vào Group thực tế đã đóng với app mới.
+
+## Hợp đồng dữ liệu L1 → L2
+
+Đây là ranh giới quan trọng nhất của hệ thống. Đổi cách hút tin (bot → điện thoại → VPS) **không được** ảnh hưởng tới L2-L6. Mọi nguồn L1 đẩy về một webhook duy nhất với đúng payload này:
+
+```json
+{
+  "source": "zca|macrodroid|zalobot|manual",
+  "group_id": "...",
+  "group_name": "Chuyển nhượng VH Smart City",
+  "sender_id": "...",
+  "sender_name": "...",
+  "message_id": "...",
+  "sent_at": "2026-12-07T09:15:00+07:00",
+  "text": "nội dung thô, giữ nguyên",
+  "attachments": ["https://..."]
+}
+```
+
+`message_id` là khoá chống trùng. Không có `message_id` thì L2 tự sinh hash từ `group_id + sender_id + text`.
+
+## Nguyên tắc tái sử dụng
+
+Tách cấu hình khỏi code. Mọi thứ thay đổi theo dự án nằm ở sheet, không nằm trong `.gs`:
+
+- Sheet `CONFIG` — tên phân khu, từ khoá lọc, giờ đăng, Page ID, ngưỡng giá hợp lý
+- Sheet `TEMPLATE` — khung bài đăng, hashtag, câu CTA
+
+Đổi từ Smart City sang Ocean Park hay Gamuda = sửa 2 sheet, không sửa code.
+
+## Quyết định còn mở
+
+1. **Chọn L1** — VPS + zca-js tài khoản phụ / máy Android + MacroDroid / bán tự động forward vào bot.
+2. **Cổng duyệt ở L5** — duyệt 1 tick rồi tự đăng / tự đăng hoàn toàn / chỉ soạn không đăng.
+3. **Số liên hệ trên bài** — thay bằng hotline của mình / giữ số môi giới gốc. Lưu ý: đăng công khai số điện thoại người khác khi chưa có đồng ý là rủi ro về dữ liệu cá nhân.
+
+## Nguồn tham chiếu
+
+- [Zalo Bot API — giới hạn tin nhóm (ghi nhận 01/12/2026)](https://github.com/ductrong-grb/zalo-group-bot-nodejs)
+- [Hướng dẫn tạo bot Zalo — Tino](https://tino.vn/blog/tao-bot-zalo-ca-nhan/)
+- [zca-js trên npm](https://npmjs.com/package/zca-js)
+- [Facebook Graph API — đăng bài lên Page](https://www.postzen.dev/blog/facebook-graph-api-post-to-page)
+- [Meta Graph API — phiên bản, giới hạn](https://data365.co/blog/meta-graph-api)
+- [google/clasp](https://github.com/google/clasp)

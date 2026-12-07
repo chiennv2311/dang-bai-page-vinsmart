@@ -1,0 +1,27 @@
+# === Thông tin xác thực — TUYỆT ĐỐI không commit ===
+.clasp.json
+.clasprc.json
+*.clasprc.json
+credentials.json
+client_secret*.json
+.env
+.env.*
+secrets/
+
+# === Node ===
+node_modules/
+npm-debug.log*
+package-lock.json
+
+# === Hệ điều hành / editor ===
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# === Tạm ===
+tmp/
+build/
+dist/
+*.log
