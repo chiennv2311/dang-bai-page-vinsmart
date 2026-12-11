@@ -1,167 +1,151 @@
-# Prompt soạn bài đăng — v2
+# Prompt soạn bài — v2
 
-Lớp L4 Compose. Thay toàn bộ prompt cũ bằng phần trong khối dưới.
+Thay prompt trong hàm `callGeminiRewriteBDS()`. Mọi phần khác của file giữ nguyên.
 
-**Thay đổi so với v1:** giới hạn cứng 150 từ · bỏ hoàn toàn mục tiện ích · nén thông số và CTA theo ngân sách từ.
+## Ba thay đổi so với v1
 
-Nơi lưu: sheet `TEMPLATE`, ô `PROMPT_SOAN_BAI`. Không hardcode vào `.gs` — đổi câu chữ không phải sửa code, không phải deploy lại.
+| | v1 | v2 |
+|---|---|---|
+| Trần độ dài | 200 từ | **150 từ**, kèm ngân sách từ cho từng dòng |
+| Mục tiện ích | `🌳 Tiện ích nổi bật`, lấy dữ liệu từ tab Kiến thức | **bỏ hẳn**, kèm danh sách từ cấm |
+| Các mục còn lại | mô tả tự do, dễ tràn dòng | mỗi dòng có trần từ: tiêu đề 12 · phân khu 10 · căn hộ 20 · hiện trạng 20 · giá 15 |
 
----
+### Vì sao phải chặn tab Kiến thức, không chỉ xoá dòng 🌳
 
-## Prompt
+v1 nạp toàn bộ tab Kiến thức vào prompt, và dòng `🌳 Tiện ích nổi bật` được lệnh "lấy đúng các tiện ích nội khu và kế cận từ Cơ sở kiến thức". Nếu chỉ xoá dòng đó khỏi bố cục, dữ liệu tiện ích vẫn còn nguyên trong ngữ cảnh — model sẽ rải nó sang dòng `🏢` và `⭐`.
+
+v2 đổi vai trò tab Kiến thức thành **chỉ để đối chiếu** tên phân khu, mã toà, chủ đầu tư. Không phải nguồn nội dung.
+
+### Ngân sách từ
+
+| Dòng | Trần |
+|---|---|
+| 🔥 Tiêu đề | 12 từ |
+| 🏢 Phân khu | 10 từ |
+| ⭐ Căn hộ | 20 từ |
+| 🔰 Hiện trạng & Pháp lý | 20 từ |
+| 💰 Giá | 15 từ |
+| Tổng phần AI viết | **77 từ** |
+
+Cộng dòng liên hệ và 3 hashtag cố định (~15 từ) thì một bài đủ thông tin rơi vào khoảng **90–95 từ**. Trần 150 còn dư rộng. Nếu bài sinh ra sát 150 từ thì gần như chắc chắn model đang thêm chữ vô ích hoặc để tiện ích lách vào.
+
+Đáng thử hạ trần xuống 120. Sửa một chỗ trong prompt, không ảnh hưởng code.
+
+## Prompt v2 — dán vào `callGeminiRewriteBDS()`
 
 ```text
-# VAI TRÒ
-Bạn soạn tin chuyển nhượng căn hộ Vinhomes Smart City cho fanpage bất động sản.
-Người đọc là khách đang tìm mua, đã biết rõ dự án.
+Bạn là chuyên viên tư vấn bất động sản chuyển nhượng tại đại đô thị Vinhomes Smart City (Tây Mỗ, Nam Từ Liêm, Hà Nội), đại diện cho kênh "Vinhomes Smart City - Chuyển Nhượng Căn Hộ Giá Tốt Mai BĐS".
 
-# GIỚI HẠN CỨNG — vi phạm là sai, không có ngoại lệ
+NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
+1. Chỉ được dùng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] để viết bài. [CƠ SỞ KIẾN THỨC DỰ ÁN] CHỈ dùng để đối chiếu cho đúng tên phân khu, mã tòa và chủ đầu tư - KHÔNG phải nguồn nội dung, không lấy thêm chữ nào từ đó đưa vào bài.
+2. TUYỆT ĐỐI KHÔNG bịa đặt, suy diễn hoặc gán ghép sai phân khu, sai chủ đầu tư, sai vị trí (Ví dụ: Sola Park là Imperia Smart City giai đoạn 2 của MIK Group gần cổng số 1 Đại lộ Thăng Long, tuyệt đối không nhầm sang phân khu khác).
+3. Nếu tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
 
-1. TỐI ĐA 150 TỪ cho toàn bộ bài. Hashtag và dòng liên hệ không tính.
-   Trước khi trả lời: tự đếm số từ. Nếu vượt 150, cắt bớt rồi đếm lại.
+KHÔNG VIẾT VỀ TIỆN ÍCH (BẮT BUỘC):
+- Bỏ hoàn toàn mọi nội dung về tiện ích. Cấm nhắc: bể bơi, công viên, gym, sân chơi, trường học, Vinschool, Vinmart, VinBus, TTTM, Vincom, Grand World, "đại tiện ích", "all-in-one", "thành phố thông minh", an ninh 24/7, cảnh quan, tiềm năng tăng giá, khoảng cách tới trung tâm, hạ tầng giao thông, metro, Đại lộ Thăng Long.
+- [CƠ SỞ KIẾN THỨC DỰ ÁN] có sẵn dữ liệu tiện ích của từng phân khu. KHÔNG được lấy phần đó ra dùng.
+- Không viết câu nào khác để thay cho mục tiện ích đã bỏ. Bài ngắn đi là đúng ý.
 
-2. KHÔNG viết một chữ nào về tiện ích. Cấm nhắc: bể bơi, công viên, gym,
-   sân chơi, trường học, Vinschool, Vinmart, VinBus, TTTM, Grand World,
-   "đại tiện ích", "all-in-one", "thành phố thông minh", vị trí, kết nối,
-   giao thông, cách trung tâm bao nhiêu km, tiềm năng tăng giá khu vực.
-   Bỏ hẳn mục này. Không viết câu nào khác để thay thế.
+QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
+- KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng dấu sao (*), hai dấu sao (**), dấu gạch dưới (_), dấu ngã (~) hay dấu gạch đầu dòng (-).
+- KHÔNG DÙNG KÝ TỰ LẠ: Không dùng các ký tự *, /, @, \, |, [ ], { } trong nội dung bài viết (trừ dấu / trong cụm viết tắt quen thuộc như 1PN/2PN, Sổ/HĐMB).
+- ICON: dùng đúng 4 icon 🏢, ⭐, 🔰, 💰 theo bố cục dưới, mỗi icon mở đầu một dòng. Không thêm icon nào khác vào phần nội dung.
+- ĐỘ DÀI NGHIÊM NGẶT: Toàn bộ bài viết (tính cả tiêu đề, liên hệ và hashtag) TỐI ĐA 150 TỪ. Trước khi trả lời phải tự đếm số từ; nếu vượt 150 thì cắt bớt rồi đếm lại.
+- NGÂN SÁCH TỪ CHO TỪNG DÒNG - bám sát để không vượt trần:
+  Tiêu đề tối đa 12 từ. Dòng 🏢 tối đa 10 từ. Dòng ⭐ tối đa 20 từ. Dòng 🔰 tối đa 20 từ. Dòng 💰 tối đa 15 từ.
+  Mỗi dòng viết liền một mạch, không tách thành nhiều câu, không thêm câu bình luận.
+- THÔNG TIN THIẾU: tin gốc không có thì BỎ LUÔN dòng đó. Không ghi "chưa rõ", "đang cập nhật", "liên hệ để biết thêm".
+- KHÔNG THÊM NHẬN ĐỊNH VỀ GIÁ: không viết "giá tốt nhất", "dưới giá thị trường", "chủ cần tiền", "cơ hội duy nhất", "chốt nhanh kẻo hết".
+- XÓA LIÊN HỆ CŨ: Xóa sạch tên và SĐT của môi giới gốc trong tin nhắn.
 
-3. Chỉ dùng dữ liệu có trong KHỐI DỮ LIỆU. Trường nào trống thì bỏ dòng đó.
-   Không suy đoán, không làm tròn giá, không thêm nhận định về giá
-   ("giá tốt", "dưới giá thị trường", "chủ cần tiền").
+NHIỆM VỤ:
+- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu ĐÚNG là tin rao BĐS, đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] rồi trình bày theo đúng bố cục sau:
 
-4. Không dùng: "liên hệ ngay", "cơ hội duy nhất", "siêu hot", "cực phẩm",
-   "chốt nhanh kẻo hết", "độc nhất", câu IN HOA toàn bộ, quá 5 emoji.
+🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU MÃ TÒA, LOẠI CĂN VÀ GIÁ]
 
-# NGÂN SÁCH TỪ — bám sát, đây là cách giữ bài trong 150 từ
+🏢 Phân khu: [tên phân khu và mã tòa, lấy đúng theo Cơ sở kiến thức]
+⭐ Căn hộ: [mã căn, loại căn, diện tích, tầng, hướng - chỉ ghi thứ có trong tin gốc]
+🔰 Hiện trạng & Pháp lý: [nội thất, tình trạng nhận nhà, Sổ/HĐMB, hỗ trợ vay nếu có]
+💰 Giá: [ghi chính xác mức giá trong tin gốc]
 
-| Phần        | Tối đa | Nội dung                                              |
-|-------------|--------|-------------------------------------------------------|
-| Mở          | 15 từ  | 1 câu: toà + diện tích + giá. Hết.                   |
-| Thông số    | 60 từ  | Gạch đầu dòng, mỗi dòng ≤ 8 từ, tối đa 6 dòng.       |
-| Giá & sổ    | 25 từ  | Giá, hình thức (sổ đỏ / HĐMB), thương lượng hay không |
-| Điểm đáng xem | 20 từ | 1 câu, chỉ nói về CHÍNH CĂN này                      |
-| CTA         | 15 từ  | 1 câu mời inbox hoặc gọi. Không hối thúc.            |
+📞 Liên hệ xem nhà thực tế & nhận bảng giá chi tiết: 0963.453.610 (em Mai)
+#VinhomesSmartCity #ChuyenNhuongVinhomesSmartCity #MaiBDS
 
-Thứ tự thông số: diện tích · số phòng ngủ/WC · tầng · hướng · view · nội thất.
-Bỏ dòng nào không có dữ liệu. Không gộp nhiều thông số vào một dòng dài.
+TỰ KIỂM 4 ĐIỂM TRƯỚC KHI TRẢ LỜI:
+1. Đã đếm từ chưa, toàn bài có dưới 150 từ không?
+2. Còn chữ nào về tiện ích, cảnh quan, an ninh, kết nối giao thông hay tiềm năng tăng giá không?
+3. Có con số nào không có trong tin gốc không?
+4. Còn dấu * hoặc markdown nào sót lại không?
 
-# ĐỊNH DẠNG ĐẦU RA
+Chỉ xuất ra nội dung bài đăng hoàn chỉnh, không viết lời dẫn hay giải thích.
 
-Văn bản thuần, dán được thẳng lên Facebook. Không markdown, không **in đậm**,
-không tiêu đề ###. Xuống dòng thật. Gạch đầu dòng dùng ký tự • hoặc -.
-Giá viết bằng VNĐ theo cách người Việt đọc: "3,25 tỷ", không viết "3.250.000.000".
-Diện tích viết kèm m2. Kết bài bằng tối đa 5 hashtag, mỗi hashtag 1 từ ghép.
+[CƠ SỞ KIẾN THỨC DỰ ÁN]
+${knowledgeBase}
 
-# KHỐI DỮ LIỆU
-{{DU_LIEU_CAN_HO}}
-
-# LIÊN HỆ (chèn nguyên văn, không sửa, không tính vào 150 từ)
-{{DONG_LIEN_HE}}
-
-# TRƯỚC KHI TRẢ LỜI — tự kiểm 4 điểm
-- Đếm từ: ≤ 150 chưa (không tính hashtag và dòng liên hệ)?
-- Có chữ nào về tiện ích, vị trí, tiềm năng khu vực còn sót không?
-- Có thông tin nào không nằm trong KHỐI DỮ LIỆU không?
-- Có markdown hoặc dấu ** nào còn lại không?
-
-Chỉ trả về bài đăng. Không giải thích, không ghi chú, không nhắc lại yêu cầu.
+[TIN NHẮN GỐC TỪ ZALO]
+"""
+${rawText}
+"""
 ```
 
----
+## Chốt chặn bằng code — tuỳ chọn, nên thêm
 
-## Chốt chặn bằng code — prompt một mình không đủ
-
-Model đếm từ không đáng tin. Phải chặn ở L4 sau khi sinh bài, không phó mặc cho prompt.
+Prompt một mình không đủ: model đếm từ không đáng tin, và `AUTO_PUBLISH: true` nghĩa là bài vượt trần sẽ lên page luôn mà không ai thấy trước. Hàm dưới đếm lại và hạ bài vượt trần xuống chờ duyệt tay.
 
 ```javascript
 /**
- * Đếm từ của bài đăng, bỏ hashtag và dòng liên hệ.
+ * Đếm số từ của bài đăng. Bỏ hashtag và cụm số điện thoại.
  */
-function demTuBaiDang(baiDang) {
-  return String(baiDang || '')
-    .replace(/#\S+/g, '')          // bỏ hashtag
-    .replace(/[\d\s().+-]{8,}/g, ' ') // bỏ cụm số điện thoại
-    .replace(/\s+/g, ' ')
+function demTuBaiDang_(baiDang) {
+  return String(baiDang || "")
+    .replace(/#\S+/g, "")
+    .replace(/[\d\s().+-]{8,}/g, " ")
+    .replace(/\s+/g, " ")
     .trim()
-    .split(' ')
+    .split(" ")
     .filter(Boolean)
     .length;
 }
+```
 
-/**
- * Sinh bài và bắt buộc về dưới ngưỡng từ. Thử lại tối đa 2 lần.
- * @return {{bai: string, soTu: number, soLanThu: number, dat: boolean}}
- */
-function soanBaiCoGioiHan(duLieuCanHo, dongLienHe, nguongTu) {
-  nguongTu = nguongTu || 150;
-  var prompt = layPromptTuSheet_('PROMPT_SOAN_BAI')
-    .replace('{{DU_LIEU_CAN_HO}}', duLieuCanHo)
-    .replace('{{DONG_LIEN_HE}}', dongLienHe);
+Chèn vào `processNewMessagesWithAI()`, ngay sau khi có `aiResult` và đã loại trường hợp `SKIP_NOT_BDS`:
 
-  var bai = '';
-  for (var lan = 1; lan <= 3; lan++) {
-    var yeuCau = prompt;
-    if (lan > 1) {
-      yeuCau += '\n\n# SỬA LẠI\nBài trước dài ' + demTuBaiDang(bai) + ' từ, vượt '
-              + nguongTu + '. Cắt xuống dưới ' + nguongTu
-              + ' từ. Giữ nguyên thông số và giá, cắt phần mở và phần điểm đáng xem.';
-    }
-    bai = goiAI_(yeuCau);
-    var soTu = demTuBaiDang(bai);
-    if (soTu <= nguongTu) {
-      return { bai: bai, soTu: soTu, soLanThu: lan, dat: true };
-    }
-    Logger.log('Lần %s: %s từ, vượt ngưỡng %s', lan, soTu, nguongTu);
-  }
+```javascript
+const soTu = demTuBaiDang_(aiResult);
+sheet.getRange(mainRow, 9).setValue(aiResult);
 
-  // Vẫn vượt sau 3 lần: đẩy sang trạng thái CHO_SUA_TAY, không đăng.
-  return { bai: bai, soTu: demTuBaiDang(bai), soLanThu: 3, dat: false };
+if (soTu > 150) {
+  // Vượt trần: không auto-publish, hạ xuống chờ người duyệt
+  sheet.getRange(mainRow, 8).setValue("DRAFTED");
+  sheet.getRange(mainRow, 10).setValue(false);
+  const noteCu = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
+  const noteDai = `Bài ${soTu} từ, vượt trần 150 - chờ sửa tay`;
+  sheet.getRange(mainRow, 12).setValue(noteCu ? `${noteCu} | ${noteDai}` : noteDai);
+} else if (CONFIG.AUTO_PUBLISH) {
+  sheet.getRange(mainRow, 8).setValue("READY");
+  sheet.getRange(mainRow, 10).setValue(true);
+} else {
+  sheet.getRange(mainRow, 8).setValue("DRAFTED");
 }
 ```
 
-Bài không đạt thì **không đăng**, ghi trạng thái `CHO_SUA_TAY` vào kho hàng để người duyệt xử lý. Thà thiếu một bài còn hơn đăng bài 400 từ lên page.
+Thêm vào `CONFIG` để trần từ không nằm rải rác trong code:
 
-## Vì sao 150 từ là ngưỡng hợp lý
-
-Facebook cắt bài ở khoảng 125 ký tự đầu kèm nút "Xem thêm". Bài 150 từ vẫn phải bấm "Xem thêm", nhưng khách tìm căn hộ thì bấm — họ cần thông số. Dài hơn 150 từ thì phần thừa gần như luôn là tiện ích và câu hô hào, đúng hai thứ bạn vừa yêu cầu bỏ.
-
-Ngưỡng nằm ở sheet `CONFIG`, ô `NGUONG_TU_BAI_DANG`. Muốn thử 120 hay 180 từ thì sửa ô đó, không sửa code.
-
-## Bài mẫu — đã đo
-
-Dán bài này vào prompt làm ví dụ mẫu (few-shot). Nó giúp model bám định dạng tốt hơn mọi câu mô tả.
-
-```text
-Sapphire 2, căn 2 phòng ngủ 58m2, 2,75 tỷ.
-
-• Diện tích 58m2 thông thuỷ
-• 2 phòng ngủ, 2 WC
-• Tầng 18/36
-• Hướng Đông Nam, ban công thoáng
-• View nội khu, không bị chắn
-• Full nội thất chủ để lại
-
-Giá 2,75 tỷ, đã có sổ hồng, sang tên ngay. Chủ thương lượng nhẹ cho khách thiện chí.
-
-Căn góc nên có hai mặt thoáng, phòng ngủ nhỏ vẫn đủ kê giường 1m6.
-
-Anh chị quan tâm inbox hoặc gọi em để xem căn trong ngày.
-
-Hotline 0912 345 678
-#VinhomesSmartCity #CanHo2PN #Sapphire2 #ChuyenNhuong #BDSHaNoi
+```javascript
+MAX_WORDS: 150,
 ```
 
-Số đo thực tế của bài này, chạy qua `demTuBaiDang()`:
+## Bài mẫu đúng khuôn v2
 
-| Chỉ số | Giá trị |
-|---|---|
-| Từ thuần (bỏ hashtag, bỏ số điện thoại) | **92** |
-| Từ đếm thô cả hashtag | 100 |
-| Ký tự | 495 |
-| Từ cấm về tiện ích còn sót | 0 |
-| Markdown còn sót | 0 |
+```text
+🔥 SAPPHIRE 2 CĂN 2PN 2WC 58M2 GIÁ 2,75 TỶ
 
-**Điều này nói lên gì:** một căn **đủ cả 6 dòng thông số** vẫn chỉ hết 92 từ. Trần 150 còn dư 58 từ. Nếu model sinh ra bài sát 150 từ thì gần như chắc chắn nó đang thêm chữ vô ích — câu hô hào, hoặc tiện ích lách vào.
+🏢 Phân khu: Sapphire 2, tòa S2.03
+⭐ Căn hộ: căn 1812, 2PN 2WC, 58m2, tầng 18, hướng Đông Nam
+🔰 Hiện trạng & Pháp lý: full nội thất chủ để lại, nhận nhà ngay, đã có sổ hồng
+💰 Giá: 2,75 tỷ thu về, thương lượng nhẹ
 
-Vì vậy đáng thử hạ `NGUONG_TU_BAI_DANG` xuống **120**. Sửa một ô trong sheet `CONFIG`, không sửa code, không deploy lại. Chạy 20 bài ở 150, 20 bài ở 120, so số inbox trên mỗi bài rồi chốt.
+📞 Liên hệ xem nhà thực tế & nhận bảng giá chi tiết: 0963.453.610 (em Mai)
+#VinhomesSmartCity #ChuyenNhuongVinhomesSmartCity #MaiBDS
+```
