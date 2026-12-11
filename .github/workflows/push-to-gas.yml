@@ -45,6 +45,18 @@ jobs:
           printf '%s' "$CLASP_JSON"   > "$GITHUB_WORKSPACE/.clasp.json"
           chmod 600 "$HOME/.clasprc.json"
 
+      - name: Chốt an toàn — từ chối push nếu src/ không có code
+        run: |
+          SO_FILE=$(find src -maxdepth 3 -type f \( -name '*.gs' -o -name '*.js' -o -name '*.html' \) | wc -l)
+          echo "Tìm thấy $SO_FILE file code trong src/"
+          if [ "$SO_FILE" -eq 0 ]; then
+            echo "::error::src/ không có file .gs/.js/.html nào. Dừng lại."
+            echo "::error::Nếu push tiếp, clasp sẽ XOÁ SẠCH code trên project Apps Script."
+            echo "::error::Cần chạy 'clasp pull' ở máy để nạp code GAS vào repo trước."
+            exit 1
+          fi
+          find src -maxdepth 3 -type f \( -name '*.gs' -o -name '*.js' -o -name '*.html' \) | sort
+
       - name: Kiểm tra danh sách file sẽ push
         run: clasp show-file-status
 
