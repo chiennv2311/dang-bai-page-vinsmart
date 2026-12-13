@@ -1,0 +1,658 @@
+// ================= CẤU HÌNH HỆ THỐNG =================
+const CONFIG = {
+  SHEET_NAME: "Queue",
+  KNOWLEDGE_SHEET_NAME: "Kiến thức",
+  DRIVE_FOLDER_ID: "1QwGH7uTqMG2_epuJvqw42fmRUmlsFd1_", // Thư mục lưu ảnh tải về từ Zalo
+  
+  // Thư mục chứa kho ảnh mẫu Vinhomes Smart City (chỉ dùng cho tin BĐS)
+  FALLBACK_IMAGE_FOLDER_ID: "1S510iW-MtVcjWAwPuWubvdHE8Bjj-byp",
+  FALLBACK_IMAGE_COUNT: 3,
+  
+  // Cấu hình Fanpage 1: Vinhomes Smart City (Luồng BĐS qua AI)
+  FB_PAGE_ID: "153864567804865",
+  FB_TOKEN_PROP: "FB_PAGE_TOKEN",
+
+  // Cấu hình Fanpage 2: Tân Thời Đại (Đăng thẳng tin bắt đầu bằng "TTD fanpage")
+  TTD_FB_PAGE_ID: "184671898808849",
+  TTD_FB_TOKEN_PROP: "PAGE_TOKEN_184671898808849",
+  TTD_TAG: "[TARGET:TTD_FANPAGE]",
+  
+  // Model Vertex AI
+  VERTEX_MODEL: "gemini-2.5-flash",
+  
+  // Chế độ đăng bài:
+  // false = Xử lý xong để DRAFTED, đợi tích Approve trên Sheet mới đăng
+  // true  = Xử lý xong tự động đăng thẳng lên Fanpage luôn
+  AUTO_PUBLISH: true,
+  
+  // Cấu hình gửi Email thông báo
+  ENABLE_EMAIL_NOTIFY: true,
+  NOTIFY_EMAIL: "chiennv2311@gmail.com",
+  
+  // Thời gian đợi gom tin nhắn cùng người gửi (phút)
+  WAIT_MINUTES_TO_MERGE: 5
+};
+
+/**
+ * Lấy giá trị biến bảo mật đã khai báo trong Script Properties
+ */
+function getScriptProp_(key) {
+  const val = PropertiesService.getScriptProperties().getProperty(key);
+  if (!val) {
+    throw new Error(`Chưa khai báo "${key}" trong Script Properties!`);
+  }
+  return val.trim();
+}
+
+/**
+ * Tìm dòng trống thực sự tiếp theo dựa trên cột A (tránh lỗi nhảy dòng do dropdown/checkbox)
+ */
+function getNextEmptyRow_(sheet) {
+  const colAValues = sheet.getRange("A:A").getValues();
+  for (let i = colAValues.length - 1; i >= 1; i--) {
+    if (colAValues[i][0] !== "") {
+      return i + 2;
+    }
+  }
+  return 2;
+}
+
+/**
+ * Đọc toàn bộ dữ liệu chuẩn từ tab "Kiến thức" để cung cấp cho AI
+ */
+function getKnowledgeBaseText_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const kSheet = ss.getSheetByName(CONFIG.KNOWLEDGE_SHEET_NAME);
+  if (!kSheet) {
+    throw new Error(`Không tìm thấy trang tính "${CONFIG.KNOWLEDGE_SHEET_NAME}"!`);
+  }
+
+  const lastRow = kSheet.getLastRow();
+  const lastCol = kSheet.getLastColumn();
+  if (lastRow < 2 || lastCol < 1) {
+    throw new Error(`Trang tính "${CONFIG.KNOWLEDGE_SHEET_NAME}" chưa có dữ liệu!`);
+  }
+
+  const data = kSheet.getRange(1, 1, lastRow, lastCol).getValues();
+  const headers = data[0].map(h => String(h || "").trim());
+  const blocks = [];
+
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    if (row.every(cell => String(cell || "").trim() === "")) continue;
+
+    const lines = [];
+    for (let c = 0; c < headers.length; c++) {
+      const val = String(row[c] || "").trim();
+      if (val) {
+        lines.push(`${headers[c] || "Cột " + (c + 1)}: ${val}`);
+      }
+    }
+    if (lines.length > 0) {
+      blocks.push(lines.join("\n"));
+    }
+  }
+
+  return blocks.join("\n----------------------------------------\n");
+}
+
+/**
+ * 1. WEBHOOK NHẬN DỮ LIỆU TỪ CẦU NỐI ZALO (zca-js)
+ */
+function doPost(e) {
+  const lock = LockService.getScriptLock();
+  lock.tryLock(30000);
+
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return createJsonResponse({ status: "error", message: "Empty payload" });
+    }
+
+    const data = JSON.parse(e.postData.contents);
+    const expectedToken = getScriptProp_("SECRET_TOKEN");
+
+    if (data.secret !== expectedToken) {
+      return createJsonResponse({ status: "unauthorized" });
+    }
+
+    const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+    if (!sheet) {
+      throw new Error("Không tìm thấy trang tính: " + CONFIG.SHEET_NAME);
+    }
+
+    let driveFileId = "";
+    let note = "";
+
+    // Tải ảnh về Google Drive ngay lập tức để tránh chết link Zalo
+    if (data.imageUrl) {
+      try {
+        const response = UrlFetchApp.fetch(data.imageUrl, { muteHttpExceptions: true });
+        if (response.getResponseCode() === 200) {
+          const contentType = response.getHeaders()["Content-Type"] || "image/jpeg";
+          const ext = contentType.includes("png") ? "png" : "jpg";
+          const fileName = `zalo_${Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss")}_${Math.floor(Math.random() * 1000)}.${ext}`;
+          const blob = response.getBlob().setName(fileName);
+          const file = DriveApp.getFolderById(CONFIG.DRIVE_FOLDER_ID).createFile(blob);
+          driveFileId = file.getId();
+        } else {
+          note = `Lỗi tải ảnh (HTTP ${response.getResponseCode()})`;
+        }
+      } catch (imgErr) {
+        note = "Lỗi tải ảnh: " + imgErr.message;
+      }
+    }
+
+    const nextRow = getNextEmptyRow_(sheet);
+    sheet.getRange(nextRow, 1, 1, 12).setValues([[
+      new Date(),                  // A: Timestamp
+      String(data.groupId || ""),  // B: Group_ID
+      String(data.senderId || ""), // C: Sender_ID
+      data.msgType || "text",      // D: Msg_Type
+      data.text || "",             // E: Raw_Text
+      data.imageUrl || "",         // F: Image_URL
+      driveFileId,                 // G: Drive_File_ID
+      "NEW",                       // H: Status
+      "",                          // I: AI_Draft
+      false,                       // J: Approve (Checkbox)
+      "",                          // K: FB_Post_ID
+      note                         // L: Note
+    ]]);
+    sheet.getRange(nextRow, 10).insertCheckboxes();
+
+    return createJsonResponse({ status: "ok", row: nextRow, driveFileId: driveFileId });
+  } catch (err) {
+    return createJsonResponse({ status: "error", message: err.message });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 2. HÀM CHÍNH CHẠY ĐỊNH KỲ (CÀI TRIGGER MỖI 5 PHÚT)
+ */
+function runAutomationPipeline() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return;
+
+  try {
+    processNewMessagesWithAI();
+    publishApprovedPostsToFacebook();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Gom các dòng NEW của cùng Sender_ID (đợi đủ 5 phút):
+ * - Nhánh 1: Nếu bắt đầu bằng "TTD fanpage" -> Cắt tiền tố, giữ nguyên nội dung & ảnh thật, đăng lên Page TTĐ
+ * - Nhánh 2: Tin BĐS -> Gọi Vertex AI viết bài + lấy 3 ảnh mẫu nếu thiếu ảnh, đăng lên Page Vinhomes
+ */
+function processNewMessagesWithAI() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+
+  const range = sheet.getRange(2, 1, lastRow - 1, 12);
+  const values = range.getValues();
+  const now = new Date().getTime();
+  const waitMs = CONFIG.WAIT_MINUTES_TO_MERGE * 60 * 1000;
+
+  const clusters = {};
+  for (let i = 0; i < values.length; i++) {
+    const status = String(values[i][7] || "").trim();
+    if (status !== "NEW") continue;
+
+    const timestamp = new Date(values[i][0]).getTime();
+    const key = `${values[i][1]}_${values[i][2]}`;
+
+    if (!clusters[key]) clusters[key] = [];
+    clusters[key].push({
+      rowIndex: i + 2,
+      timestamp: timestamp,
+      text: String(values[i][4] || "").trim(),
+      driveFileId: String(values[i][6] || "").trim()
+    });
+  }
+
+  let knowledgeBase = null;
+
+  for (const key in clusters) {
+    const items = clusters[key];
+    const lastMsgTime = Math.max(...items.map(it => it.timestamp));
+    if (now - lastMsgTime < waitMs) {
+      continue;
+    }
+
+    const combinedText = items.map(it => it.text).filter(Boolean).join("\n").trim();
+    let imageIds = items.map(it => it.driveFileId).filter(id => id && !id.startsWith("ERR"));
+    const mainRow = items[0].rowIndex;
+
+    // Kiểm tra cú pháp bắt đầu bằng "TTD fanpage" hoặc "ttd fanpage" (cho phép kèm dấu : hoặc - hoặc xuống dòng)
+    const ttdMatch = combinedText.match(/^ttd\s+fanpage\s*[:\-–]?\s*([\s\S]*)$/i);
+
+    if (ttdMatch) {
+      const cleanContent = (ttdMatch[1] || "").trim();
+
+      if (!cleanContent && imageIds.length === 0) {
+        items.forEach(it => {
+          sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
+          sheet.getRange(it.rowIndex, 12).setValue("Tin TTD fanpage trống nội dung và ảnh");
+        });
+        continue;
+      }
+
+      if (items.length > 1) {
+        for (let j = 1; j < items.length; j++) {
+          sheet.getRange(items[j].rowIndex, 8).setValue("MERGED");
+          sheet.getRange(items[j].rowIndex, 12).setValue(`Gộp vào dòng ${mainRow}`);
+        }
+      }
+
+      if (imageIds.length > 0) {
+        sheet.getRange(mainRow, 7).setValue(imageIds.join(","));
+      }
+
+      const currentNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
+      const targetNote = `${CONFIG.TTD_TAG} Đăng trực tiếp lên Fanpage TTĐ`;
+      sheet.getRange(mainRow, 12).setValue(currentNote ? `${currentNote} | ${targetNote}` : targetNote);
+
+      sheet.getRange(mainRow, 9).setValue(cleanContent);
+      if (CONFIG.AUTO_PUBLISH) {
+        sheet.getRange(mainRow, 8).setValue("READY");
+        sheet.getRange(mainRow, 10).setValue(true);
+      } else {
+        sheet.getRange(mainRow, 8).setValue("DRAFTED");
+      }
+      continue;
+    }
+
+    // ================= LUỒNG TIN RAO BĐS (VINHOMES) =================
+    if (combinedText.length < 25) {
+      items.forEach(it => {
+        sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
+        sheet.getRange(it.rowIndex, 12).setValue("Tin quá ngắn / không phải tin rao BĐS");
+      });
+      continue;
+    }
+
+    if (items.length > 1) {
+      for (let j = 1; j < items.length; j++) {
+        sheet.getRange(items[j].rowIndex, 8).setValue("MERGED");
+        sheet.getRange(items[j].rowIndex, 12).setValue(`Gộp vào dòng ${mainRow}`);
+      }
+    }
+
+    // Nếu sau 5 phút vẫn không có ảnh nào đi kèm -> Lấy ngẫu nhiên 3 ảnh từ Folder ảnh mẫu BĐS
+    let extraNote = "";
+    if (imageIds.length === 0) {
+      try {
+        const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
+        if (fallbackIds.length > 0) {
+          imageIds = fallbackIds;
+          extraNote = `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`;
+        }
+      } catch (fbImgErr) {
+        extraNote = "Không lấy được ảnh mẫu: " + fbImgErr.message;
+      }
+    }
+
+    if (imageIds.length > 0) {
+      sheet.getRange(mainRow, 7).setValue(imageIds.join(","));
+    }
+    if (extraNote) {
+      const currentNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
+      sheet.getRange(mainRow, 12).setValue(currentNote ? `${currentNote} | ${extraNote}` : extraNote);
+    }
+
+    try {
+      if (knowledgeBase === null) {
+        knowledgeBase = getKnowledgeBaseText_();
+      }
+      const aiResult = callGeminiRewriteBDS(combinedText, knowledgeBase);
+      
+      if (aiResult.startsWith("SKIP_NOT_BDS")) {
+        sheet.getRange(mainRow, 8).setValue("IGNORED");
+        sheet.getRange(mainRow, 12).setValue("AI xác định không phải tin rao BĐS");
+      } else {
+        sheet.getRange(mainRow, 9).setValue(aiResult);
+        if (CONFIG.AUTO_PUBLISH) {
+          sheet.getRange(mainRow, 8).setValue("READY");
+          sheet.getRange(mainRow, 10).setValue(true);
+        } else {
+          sheet.getRange(mainRow, 8).setValue("DRAFTED");
+        }
+      }
+    } catch (aiErr) {
+      sheet.getRange(mainRow, 8).setValue("ERROR");
+      sheet.getRange(mainRow, 12).setValue("Lỗi Vertex AI: " + aiErr.message);
+    }
+  }
+}
+
+/**
+ * Gọi Vertex AI biên tập tin rao BĐS dựa trên dữ liệu chuẩn từ tab "Kiến thức"
+ */
+function callGeminiRewriteBDS(rawText, knowledgeBase) {
+  const prompt = `Bạn là chuyên viên tư vấn bất động sản chuyển nhượng tại đại đô thị Vinhomes Smart City (Tây Mỗ, Nam Từ Liêm, Hà Nội), đại diện cho kênh "Vinhomes Smart City - Chuyển Nhượng Căn Hộ Giá Tốt Mai BĐS".
+
+NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
+1. Chỉ được sử dụng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] và kiến thức chuẩn trong [CƠ SỞ KIẾN THỨC DỰ ÁN] dưới đây để viết bài.
+2. TUYỆT ĐỐI KHÔNG tự ý bịa đặt, suy diễn hoặc gán ghép sai phân khu, sai chủ đầu tư, sai vị trí hoặc tiện ích không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] (Ví dụ: Sola Park là Imperia Smart City giai đoạn 2 của MIK Group gần cổng số 1 Đại lộ Thăng Long, tuyệt đối không nhầm sang phân khu khác).
+3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
+
+QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
+- KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng dấu sao (*), hai dấu sao (**), dấu gạch dưới (_), dấu ngã (~) hay dấu gạch đầu dòng (-).
+- KHÔNG DÙNG KÝ TỰ LẠ: Không dùng các ký tự *, /, @, \\, |, [ ], { } trong nội dung bài viết (trừ dấu / trong cụm viết tắt quen thuộc như 1PN/2PN, Sổ/HĐMB hoặc 24/7).
+- BẮT ĐẦU MỖI ĐOẠN / Ý BẰNG ICON (EMOJI) DỄ NHẬN DIỆN: Mở đầu mỗi dòng nội dung bằng 1 icon rõ ràng (🏢, 📐, 🛋️, 💰, 📄, 🌳, ✨).
+- ĐỘ DÀI NGHIÊM NGẶT: Toàn bộ bài viết (tính cả tiêu đề, liên hệ và hashtag) PHẢI NGẮN GỌN, TỐI ĐA KHÔNG QUÁ 85 TỪ.
+- XÓA LIÊN HỆ CŨ: Xóa sạch tên và SĐT của môi giới gốc trong tin nhắn.
+
+NHIỆM VỤ:
+- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
+
+🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU BẬT MÃ TÒA, LOẠI CĂN VÀ ĐIỂM MẠNH GIÁ/TÌNH TRẠNG]
+
+🏢 Phân khu & Vị trí: [Lấy đúng thông tin Phân khu, Vị trí và Định vị từ Cơ sở kiến thức tương ứng với tòa trong tin gốc, ngắn gọn]
+⭐ Thiết kế căn hộ: [Nêu đúng mã căn, loại căn, diện tích nếu có và công năng phù hợp]
+🔰 Hiện trạng & Pháp lý: [Nêu đúng hiện trạng nội thất, tình trạng nhận nhà, pháp lý Sổ/HĐMB, hỗ trợ vay nếu có trong tin gốc]
+💰 Giá bán / Giá thuê: [Ghi chính xác mức giá trong tin gốc]
+
+📞 Liên hệ xem nhà thực tế & nhận bảng giá chi tiết: 0963.453.610 (em Mai)
+#VinhomesSmartCity #ChuyenNhuongVinhomesSmartCity #MaiBDS
+
+Chỉ xuất ra nội dung bài đăng hoàn chỉnh, không viết lời dẫn hay giải thích.
+
+[CƠ SỞ KIẾN THỨC DỰ ÁN]
+${knowledgeBase}
+
+[TIN NHẮN GỐC TỪ ZALO]
+"""
+${rawText}
+"""`;
+
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+
+  let textResult = "";
+  if (typeof response === "string") {
+    textResult = response;
+  } else if (response && response.text) {
+    textResult = response.text;
+  } else if (response && response.candidates && response.candidates[0]) {
+    textResult = response.candidates[0].content.parts[0].text;
+  } else {
+    throw new Error("Định dạng trả về từ callVertexAIGemini_ không xác định");
+  }
+
+  textResult = textResult
+    .replace(/\*+/g, "")
+    .replace(/[@\\|~`]/g, "")
+    .replace(/^\s*[-•]\s*/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+  return textResult;
+}
+
+/**
+ * 3. ĐĂNG CÁC BÀI ĐÃ DUYỆT LÊN ĐÚNG FANPAGE & GỬI EMAIL THÔNG BÁO
+ */
+function publishApprovedPostsToFacebook() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+
+  const range = sheet.getRange(2, 1, lastRow - 1, 12);
+  const values = range.getValues();
+
+  for (let i = 0; i < values.length; i++) {
+    const rowNum = i + 2;
+    const status = String(values[i][7] || "").trim();      // H: Status
+    const draftText = String(values[i][8] || "").trim();   // I: AI_Draft
+    const isApproved = values[i][9] === true;              // J: Approve
+    const driveIdsRaw = String(values[i][6] || "").trim(); // G: Drive_File_ID
+    const noteRaw = String(values[i][11] || "").trim();    // L: Note
+
+    if (status.toUpperCase() === "POSTED" || status === "IGNORED" || status === "MERGED") continue;
+    if (!isApproved && status !== "READY") continue;
+
+    const fileIds = driveIdsRaw
+      ? driveIdsRaw.split(",").map(s => s.trim()).filter(id => id && !id.startsWith("ERR"))
+      : [];
+
+    if (!draftText && fileIds.length === 0) continue;
+
+    // Xác định Fanpage đích dựa trên thẻ trong cột Note
+    const isTtdPage = noteRaw.includes(CONFIG.TTD_TAG);
+    const targetPageId = isTtdPage ? CONFIG.TTD_FB_PAGE_ID : CONFIG.FB_PAGE_ID;
+    const targetTokenProp = isTtdPage ? CONFIG.TTD_FB_TOKEN_PROP : CONFIG.FB_TOKEN_PROP;
+    const targetPageLabel = isTtdPage ? "Fanpage Tân Thời Đại" : "Fanpage Vinhomes Smart City - Mai BĐS";
+
+    try {
+      const pageAccessToken = getScriptProp_(targetTokenProp);
+      let postId = "";
+
+      if (fileIds.length === 0) {
+        postId = postTextToPage(targetPageId, draftText, pageAccessToken);
+      } else {
+        postId = postPhotosToPage(targetPageId, draftText, fileIds, pageAccessToken);
+      }
+
+      const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
+      sheet.getRange(rowNum, 8).setValue("POSTED");
+      sheet.getRange(rowNum, 11).setValue(postId);
+      
+      const postNote = "Đăng thành công lúc " + timeStr;
+      sheet.getRange(rowNum, 12).setValue(noteRaw ? `${noteRaw} | ${postNote}` : postNote);
+
+      sendPublishNotificationEmail_({
+        success: true,
+        pageLabel: targetPageLabel,
+        rowNum: rowNum,
+        postId: postId,
+        imageCount: fileIds.length,
+        content: draftText || "(Bài đăng chỉ có hình ảnh)",
+        timeStr: timeStr
+      });
+
+    } catch (fbErr) {
+      const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
+      sheet.getRange(rowNum, 8).setValue("ERROR");
+      sheet.getRange(rowNum, 12).setValue("Lỗi đăng FB: " + fbErr.message);
+
+      sendPublishNotificationEmail_({
+        success: false,
+        pageLabel: targetPageLabel,
+        rowNum: rowNum,
+        errorMessage: fbErr.message,
+        imageCount: fileIds.length,
+        content: draftText || "(Bài đăng chỉ có hình ảnh)",
+        timeStr: timeStr
+      });
+    }
+  }
+}
+
+/**
+ * 4. HÀM KÍCH HOẠT NGAY KHI TÍCH Ô APPROVE TRÊN SHEET
+ */
+function onEditTrigger(e) {
+  if (!e || !e.range) return;
+  
+  const sheet = e.range.getSheet();
+  if (sheet.getName() !== CONFIG.SHEET_NAME) return;
+  if (e.range.getColumn() !== 10 || e.range.getRow() < 2) return;
+  if (e.value !== "TRUE") return;
+
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return;
+
+  try {
+    publishApprovedPostsToFacebook();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Gửi email thông báo kết quả đăng bài
+ */
+function sendPublishNotificationEmail_(info) {
+  if (!CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
+
+  try {
+    const sheetUrl = SpreadsheetApp.getActiveSpreadsheet().getUrl();
+    let subject = "";
+    let body = "";
+
+    if (info.success) {
+      const postUrl = `https://www.facebook.com/${info.postId}`;
+      subject = `[Thành công] Đã đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
+      body = `Hệ thống tự động đã đăng bài thành công lên ${info.pageLabel}.\n\n` +
+             `• Thời gian: ${info.timeStr}\n` +
+             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
+             `• Số lượng ảnh đính kèm: ${info.imageCount} ảnh\n` +
+             `• Link bài viết Facebook: ${postUrl}\n` +
+             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
+             `---------------- NỘI DUNG BÀI ĐÃ ĐĂNG ----------------\n` +
+             `${info.content}`;
+    } else {
+      subject = `[Thất bại] Lỗi đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
+      body = `Quá trình tự động đăng bài lên ${info.pageLabel} gặp sự cố, vui lòng kiểm tra lại.\n\n` +
+             `• Thời gian: ${info.timeStr}\n` +
+             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
+             `• Chi tiết lỗi: ${info.errorMessage}\n` +
+             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
+             `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
+             `${info.content}`;
+    }
+
+    MailApp.sendEmail({
+      to: CONFIG.NOTIFY_EMAIL,
+      subject: subject,
+      body: body
+    });
+  } catch (mailErr) {
+    Logger.log("Lỗi gửi email thông báo: " + mailErr.message);
+  }
+}
+
+/**
+ * Đăng bài chỉ có text lên Fanpage
+ */
+function postTextToPage(pageId, message, pageAccessToken) {
+  const url = `https://graph.facebook.com/v21.0/${pageId}/feed`;
+  const res = UrlFetchApp.fetch(url, {
+    method: "post",
+    payload: {
+      message: message,
+      access_token: pageAccessToken
+    },
+    muteHttpExceptions: true
+  });
+
+  const json = JSON.parse(res.getContentText());
+  if (json.error) throw new Error(json.error.message);
+  return json.id;
+}
+
+/**
+ * Upload từng ảnh từ Drive lên FB (unpublished) rồi gộp thành 1 bài đăng nhiều ảnh
+ */
+function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
+  const attachedMedia = [];
+
+  for (const fileId of driveFileIds) {
+    const file = DriveApp.getFileById(fileId);
+    const blob = file.getBlob();
+    const uploadUrl = `https://graph.facebook.com/v21.0/${pageId}/photos`;
+
+    const uploadRes = UrlFetchApp.fetch(uploadUrl, {
+      method: "post",
+      payload: {
+        source: blob,
+        published: "false",
+        access_token: pageAccessToken
+      },
+      muteHttpExceptions: true
+    });
+
+    const uploadJson = JSON.parse(uploadRes.getContentText());
+    if (uploadJson.error) {
+      throw new Error(`Lỗi upload ảnh (${fileId}): ${uploadJson.error.message}`);
+    }
+    attachedMedia.push({ media_fbid: uploadJson.id });
+  }
+
+  const feedUrl = `https://graph.facebook.com/v21.0/${pageId}/feed`;
+  const payload = {
+    attached_media: JSON.stringify(attachedMedia),
+    access_token: pageAccessToken
+  };
+  if (message) {
+    payload.message = message;
+  }
+
+  const feedRes = UrlFetchApp.fetch(feedUrl, {
+    method: "post",
+    payload: payload,
+    muteHttpExceptions: true
+  });
+
+  const feedJson = JSON.parse(feedRes.getContentText());
+  if (feedJson.error) throw new Error(feedJson.error.message);
+  return feedJson.id;
+}
+
+/**
+ * Lấy ngẫu nhiên N file ảnh từ một thư mục Google Drive chỉ định
+ */
+function getRandomImagesFromFolder_(folderId, count) {
+  const folder = DriveApp.getFolderById(folderId);
+  const files = folder.getFiles();
+  const imageIds = [];
+
+  while (files.hasNext()) {
+    const file = files.next();
+    if (file.isTrashed()) continue;
+    const mime = file.getMimeType();
+    if (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp" || mime === "image/jpg") {
+      imageIds.push(file.getId());
+    }
+  }
+
+  if (imageIds.length === 0) return [];
+
+  for (let i = imageIds.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [imageIds[i], imageIds[j]] = [imageIds[j], imageIds[i]];
+  }
+
+  return imageIds.slice(0, Math.min(count, imageIds.length));
+}
+
+function createJsonResponse(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Hàm kiểm tra toàn bộ kết nối: Token 2 Fanpage, tab Kiến thức và 2 Folder ảnh
+ */
+function testPermissions() {
+  const secretToken = getScriptProp_("SECRET_TOKEN");
+  const fbToken = getScriptProp_(CONFIG.FB_TOKEN_PROP);
+  const ttdToken = getScriptProp_(CONFIG.TTD_FB_TOKEN_PROP);
+  const kb = getKnowledgeBaseText_();
+  const folder = DriveApp.getFolderById(CONFIG.DRIVE_FOLDER_ID);
+  const fallbackFolder = DriveApp.getFolderById(CONFIG.FALLBACK_IMAGE_FOLDER_ID);
+  Logger.log(
+    "OK! SECRET len: " + secretToken.length +
+    " | FB_Vinhomes len: " + fbToken.length +
+    " | FB_TTD len: " + ttdToken.length +
+    " | KB len: " + kb.length +
+    " | Folder Zalo: " + folder.getName() +
+    " | Kho ảnh mẫu: " + fallbackFolder.getName()
+  );
+}
