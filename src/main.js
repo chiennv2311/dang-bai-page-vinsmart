@@ -29,9 +29,28 @@ const CONFIG = {
   ENABLE_EMAIL_NOTIFY: true,
   NOTIFY_EMAIL: "chiennv2311@gmail.com",
   
-  // Thời gian đợi gom tin nhắn cùng người gửi (phút)
-  WAIT_MINUTES_TO_MERGE: 5
+  // Thời gian đợi gom tin nhắn cùng người gửi (GIÂY). Chỉ là giá trị mặc định:
+  // sheet "CONFIG" (cột A = khoá, cột B = giá trị) ghi đè được mà không cần sửa code.
+  WAIT_SECONDS_TO_MERGE: 15
 };
+
+/**
+ * Đọc tham số nghiệp vụ từ sheet "CONFIG" (A = khoá, B = giá trị).
+ * Không có sheet hoặc không có khoá thì dùng giá trị mặc định trong code.
+ */
+function getSheetConfig_(key, fallback) {
+  try {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("CONFIG");
+    if (!sh) return fallback;
+    const rows = sh.getDataRange().getValues();
+    for (let i = 0; i < rows.length; i++) {
+      if (String(rows[i][0]).trim() === key && rows[i][1] !== "") return rows[i][1];
+    }
+  } catch (e) {
+    Logger.log("Không đọc được sheet CONFIG: " + e.message);
+  }
+  return fallback;
+}
 
 /**
  * Lấy giá trị biến bảo mật đã khai báo trong Script Properties
@@ -102,6 +121,7 @@ function getKnowledgeBaseText_() {
 function doPost(e) {
   const lock = LockService.getScriptLock();
   lock.tryLock(30000);
+  let response;
 
   try {
     if (!e || !e.postData || !e.postData.contents) {
@@ -159,20 +179,37 @@ function doPost(e) {
     ]]);
     sheet.getRange(nextRow, 10).insertCheckboxes();
 
-    return createJsonResponse({ status: "ok", row: nextRow, driveFileId: driveFileId });
+    response = createJsonResponse({ status: "ok", row: nextRow, driveFileId: driveFileId });
   } catch (err) {
     return createJsonResponse({ status: "error", message: err.message });
   } finally {
     lock.releaseLock();
   }
+
+  // Xử lý ngay trong chính request này thay vì chờ trigger: đợi hết cửa sổ gom
+  // rồi chạy pipeline. Nếu trong lúc chờ có tin mới của cùng người gửi thì cụm
+  // chưa "đủ tuổi", request của tin mới nhất sẽ là request xử lý cụm đó.
+  // Tắt bằng INLINE_PROCESS = FALSE trong sheet CONFIG nếu cầu nối bị timeout.
+  const inline = String(getSheetConfig_("INLINE_PROCESS", true)).toUpperCase() !== "FALSE";
+  if (inline) {
+    try {
+      const waitSec = Number(getSheetConfig_("WAIT_SECONDS_TO_MERGE", CONFIG.WAIT_SECONDS_TO_MERGE));
+      Utilities.sleep(waitSec * 1000 + 1500);
+      runAutomationPipeline(45000);
+    } catch (pipeErr) {
+      // Tin đã lưu an toàn ở trên; trigger mỗi phút sẽ vớt lại.
+      Logger.log("Lỗi xử lý ngay trong doPost: " + pipeErr.message);
+    }
+  }
+  return response;
 }
 
 /**
- * 2. HÀM CHÍNH CHẠY ĐỊNH KỲ (CÀI TRIGGER MỖI 5 PHÚT)
+ * 2. HÀM CHÍNH: chạy ngay từ doPost và được trigger MỖI 1 PHÚT vớt lại (xem installTriggers)
  */
-function runAutomationPipeline() {
+function runAutomationPipeline(lockWaitMs) {
   const lock = LockService.getScriptLock();
-  if (!lock.tryLock(5000)) return;
+  if (!lock.tryLock(typeof lockWaitMs === "number" ? lockWaitMs : 5000)) return;
 
   try {
     processNewMessagesWithAI();
@@ -183,7 +220,7 @@ function runAutomationPipeline() {
 }
 
 /**
- * Gom các dòng NEW của cùng Sender_ID (đợi đủ 5 phút):
+ * Gom các dòng NEW của cùng Sender_ID (đợi hết cửa sổ gom, mặc định 15 giây):
  * - Nhánh 1: Nếu bắt đầu bằng "TTD fanpage" -> Cắt tiền tố, giữ nguyên nội dung & ảnh thật, đăng lên Page TTĐ
  * - Nhánh 2: Tin BĐS -> Gọi Vertex AI viết bài + lấy 3 ảnh mẫu nếu thiếu ảnh, đăng lên Page Vinhomes
  */
@@ -195,7 +232,7 @@ function processNewMessagesWithAI() {
   const range = sheet.getRange(2, 1, lastRow - 1, 12);
   const values = range.getValues();
   const now = new Date().getTime();
-  const waitMs = CONFIG.WAIT_MINUTES_TO_MERGE * 60 * 1000;
+  const waitMs = Number(getSheetConfig_("WAIT_SECONDS_TO_MERGE", CONFIG.WAIT_SECONDS_TO_MERGE)) * 1000;
 
   const clusters = {};
   for (let i = 0; i < values.length; i++) {
@@ -282,7 +319,7 @@ function processNewMessagesWithAI() {
       }
     }
 
-    // Nếu sau 5 phút vẫn không có ảnh nào đi kèm -> Lấy ngẫu nhiên 3 ảnh từ Folder ảnh mẫu BĐS
+    // Nếu hết cửa sổ gom vẫn không có ảnh nào đi kèm -> Lấy ngẫu nhiên 3 ảnh từ Folder ảnh mẫu BĐS
     let extraNote = "";
     if (imageIds.length === 0) {
       try {
@@ -442,7 +479,8 @@ function publishApprovedPostsToFacebook() {
       sheet.getRange(rowNum, 8).setValue("POSTED");
       sheet.getRange(rowNum, 11).setValue(postId);
       
-      const postNote = "Đăng thành công lúc " + timeStr;
+      const latencySec = Math.round((Date.now() - new Date(values[i][0]).getTime()) / 1000);
+      const postNote = `Đăng thành công lúc ${timeStr} (trễ ${latencySec} giây từ tin đầu)`;
       sheet.getRange(rowNum, 12).setValue(noteRaw ? `${noteRaw} | ${postNote}` : postNote);
 
       sendPublishNotificationEmail_({
@@ -560,29 +598,28 @@ function postTextToPage(pageId, message, pageAccessToken) {
  * Upload từng ảnh từ Drive lên FB (unpublished) rồi gộp thành 1 bài đăng nhiều ảnh
  */
 function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
-  const attachedMedia = [];
+  const uploadUrl = `https://graph.facebook.com/v21.0/${pageId}/photos`;
 
-  for (const fileId of driveFileIds) {
-    const file = DriveApp.getFileById(fileId);
-    const blob = file.getBlob();
-    const uploadUrl = `https://graph.facebook.com/v21.0/${pageId}/photos`;
+  // Upload song song tất cả ảnh (fetchAll giữ nguyên thứ tự) thay vì từng tấm một
+  const requests = driveFileIds.map(fileId => ({
+    url: uploadUrl,
+    method: "post",
+    payload: {
+      source: DriveApp.getFileById(fileId).getBlob(),
+      published: "false",
+      access_token: pageAccessToken
+    },
+    muteHttpExceptions: true
+  }));
+  const responses = UrlFetchApp.fetchAll(requests);
 
-    const uploadRes = UrlFetchApp.fetch(uploadUrl, {
-      method: "post",
-      payload: {
-        source: blob,
-        published: "false",
-        access_token: pageAccessToken
-      },
-      muteHttpExceptions: true
-    });
-
-    const uploadJson = JSON.parse(uploadRes.getContentText());
+  const attachedMedia = responses.map((res, idx) => {
+    const uploadJson = JSON.parse(res.getContentText());
     if (uploadJson.error) {
-      throw new Error(`Lỗi upload ảnh (${fileId}): ${uploadJson.error.message}`);
+      throw new Error(`Lỗi upload ảnh (${driveFileIds[idx]}): ${uploadJson.error.message}`);
     }
-    attachedMedia.push({ media_fbid: uploadJson.id });
-  }
+    return { media_fbid: uploadJson.id };
+  });
 
   const feedUrl = `https://graph.facebook.com/v21.0/${pageId}/feed`;
   const payload = {
@@ -655,4 +692,16 @@ function testPermissions() {
     " | Folder Zalo: " + folder.getName() +
     " | Kho ảnh mẫu: " + fallbackFolder.getName()
   );
+}
+
+/**
+ * Cài trigger một lần, chạy lại bao nhiêu lần cũng được (xoá cái cũ rồi tạo mới).
+ * Trigger mỗi 1 phút chỉ là lưới vớt tin khi doPost xử lý ngay bị lỗi.
+ */
+function installTriggers() {
+  ScriptApp.getProjectTriggers()
+    .filter(t => t.getHandlerFunction() === "runAutomationPipeline")
+    .forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger("runAutomationPipeline").timeBased().everyMinutes(1).create();
+  Logger.log("Đã cài trigger runAutomationPipeline mỗi 1 phút.");
 }
