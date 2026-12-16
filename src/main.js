@@ -31,7 +31,10 @@ const CONFIG = {
   
   // Thời gian đợi gom tin nhắn cùng người gửi (GIÂY). Chỉ là giá trị mặc định:
   // sheet "CONFIG" (cột A = khoá, cột B = giá trị) ghi đè được mà không cần sửa code.
-  WAIT_SECONDS_TO_MERGE: 15
+  WAIT_SECONDS_TO_MERGE: 15,
+
+  // Số ảnh tối đa trong 1 bài (bỏ ảnh thừa để tránh lỗi giới hạn gọi API)
+  MAX_PHOTOS_PER_POST: 10
 };
 
 /**
@@ -341,6 +344,15 @@ function processNewMessagesWithAI() {
       sheet.getRange(mainRow, 12).setValue(currentNote ? `${currentNote} | ${extraNote}` : extraNote);
     }
 
+    // Nhiều tin rao khác nhau bị gộp chung (cùng người gửi, gửi liền nhau): không tự đăng, để anh tách/duyệt tay
+    const listingCount = items.filter(it => it.text.length >= 25).length;
+    const isMultiListing = listingCount > 1;
+    if (isMultiListing) {
+      const multiNote = `Có ${listingCount} tin rao gộp chung, ${imageIds.length} ảnh: cần tách hoặc duyệt tay, không tự đăng`;
+      const curNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
+      sheet.getRange(mainRow, 12).setValue(curNote ? `${curNote} | ${multiNote}` : multiNote);
+    }
+
     try {
       if (knowledgeBase === null) {
         knowledgeBase = getKnowledgeBaseText_();
@@ -352,7 +364,7 @@ function processNewMessagesWithAI() {
         sheet.getRange(mainRow, 12).setValue("AI xác định không phải tin rao BĐS");
       } else {
         sheet.getRange(mainRow, 9).setValue(aiResult);
-        if (CONFIG.AUTO_PUBLISH) {
+        if (CONFIG.AUTO_PUBLISH && !isMultiListing) {
           sheet.getRange(mainRow, 8).setValue("READY");
           sheet.getRange(mainRow, 10).setValue(true);
         } else {
@@ -496,7 +508,8 @@ function publishApprovedPostsToFacebook() {
     } catch (fbErr) {
       const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
       sheet.getRange(rowNum, 8).setValue("ERROR");
-      sheet.getRange(rowNum, 12).setValue("Lỗi đăng FB: " + fbErr.message);
+      sheet.getRange(rowNum, 10).setValue(false); // bỏ tích Approve: không tự thử lại mỗi phút; tích lại để đăng lại
+      sheet.getRange(rowNum, 12).setValue("Lỗi đăng FB: " + fbErr.message + " | Tích lại Approve để đăng lại");
 
       sendPublishNotificationEmail_({
         success: false,
@@ -600,25 +613,27 @@ function postTextToPage(pageId, message, pageAccessToken) {
 function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
   const uploadUrl = `https://graph.facebook.com/v21.0/${pageId}/photos`;
 
-  // Upload song song tất cả ảnh (fetchAll giữ nguyên thứ tự) thay vì từng tấm một
-  const requests = driveFileIds.map(fileId => ({
-    url: uploadUrl,
-    method: "post",
-    payload: {
-      source: DriveApp.getFileById(fileId).getBlob(),
-      published: "false",
-      access_token: pageAccessToken
-    },
-    muteHttpExceptions: true
-  }));
-  const responses = UrlFetchApp.fetchAll(requests);
-
-  const attachedMedia = responses.map((res, idx) => {
+  // Upload lần lượt từng ảnh, nghỉ 1 giây giữa các lần gọi.
+  // (Bản upload song song bằng fetchAll bị Google chặn "urlfetch protected host rateMax" khi bài có nhiều ảnh.)
+  const maxPhotos = Number(getSheetConfig_("MAX_PHOTOS_PER_POST", CONFIG.MAX_PHOTOS_PER_POST));
+  const ids = driveFileIds.slice(0, maxPhotos);
+  const attachedMedia = [];
+  ids.forEach((fileId, idx) => {
+    if (idx > 0) Utilities.sleep(1000);
+    const res = UrlFetchApp.fetch(uploadUrl, {
+      method: "post",
+      payload: {
+        source: DriveApp.getFileById(fileId).getBlob(),
+        published: "false",
+        access_token: pageAccessToken
+      },
+      muteHttpExceptions: true
+    });
     const uploadJson = JSON.parse(res.getContentText());
     if (uploadJson.error) {
-      throw new Error(`Lỗi upload ảnh (${driveFileIds[idx]}): ${uploadJson.error.message}`);
+      throw new Error(`Lỗi upload ảnh (${fileId}): ${uploadJson.error.message}`);
     }
-    return { media_fbid: uploadJson.id };
+    attachedMedia.push({ media_fbid: uploadJson.id });
   });
 
   const feedUrl = `https://graph.facebook.com/v21.0/${pageId}/feed`;
