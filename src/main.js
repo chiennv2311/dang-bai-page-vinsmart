@@ -34,8 +34,16 @@ const CONFIG = {
   WAIT_SECONDS_TO_MERGE: 15,
 
   // Số ảnh tối đa trong 1 bài (bỏ ảnh thừa để tránh lỗi giới hạn gọi API)
-  MAX_PHOTOS_PER_POST: 10
+  MAX_PHOTOS_PER_POST: 10,
+
+  // Một người gửi nhiều tin rao liền nhau: mỗi tin text là 1 bài riêng,
+  // lấy lần lượt N ảnh theo thứ tự gửi, các bài sau cách nhau M phút.
+  // Ghi đè được trong sheet "CONFIG".
+  PHOTOS_PER_LISTING: 3,
+  LISTING_GAP_MINUTES: 5
 };
+
+const LAST_SPLIT_LISTING_KEY = "LAST_SPLIT_LISTING_AT";
 
 /**
  * Đọc tham số nghiệp vụ từ sheet "CONFIG" (A = khoá, B = giá trị).
@@ -216,6 +224,7 @@ function runAutomationPipeline(lockWaitMs) {
 
   try {
     processNewMessagesWithAI();
+    processWaitingListings_();
     publishApprovedPostsToFacebook();
   } finally {
     lock.releaseLock();
@@ -315,6 +324,20 @@ function processNewMessagesWithAI() {
       continue;
     }
 
+    if (knowledgeBase === null) {
+      knowledgeBase = getKnowledgeBaseText_();
+    }
+
+    // Nhiều tin rao (text dài) gửi liền nhau: mỗi tin là 1 bài riêng, chia ảnh theo thứ tự
+    const listings = items.filter(it => it.text.length >= 25);
+    if (listings.length > 1) {
+      splitMultiListingCluster_(sheet, items, listings);
+      PropertiesService.getScriptProperties().setProperty(LAST_SPLIT_LISTING_KEY, String(Date.now()));
+      const firstIds = parseDriveIds_(sheet.getRange(listings[0].rowIndex, 7).getValue());
+      draftListingRow_(sheet, listings[0].rowIndex, listings[0].text, firstIds, knowledgeBase);
+      continue;
+    }
+
     if (items.length > 1) {
       for (let j = 1; j < items.length; j++) {
         sheet.getRange(items[j].rowIndex, 8).setValue("MERGED");
@@ -322,60 +345,125 @@ function processNewMessagesWithAI() {
       }
     }
 
-    // Nếu hết cửa sổ gom vẫn không có ảnh nào đi kèm -> Lấy ngẫu nhiên 3 ảnh từ Folder ảnh mẫu BĐS
-    let extraNote = "";
-    if (imageIds.length === 0) {
-      try {
-        const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
-        if (fallbackIds.length > 0) {
-          imageIds = fallbackIds;
-          extraNote = `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`;
-        }
-      } catch (fbImgErr) {
-        extraNote = "Không lấy được ảnh mẫu: " + fbImgErr.message;
-      }
-    }
+    draftListingRow_(sheet, mainRow, combinedText, imageIds, knowledgeBase);
+  }
+}
 
-    if (imageIds.length > 0) {
-      sheet.getRange(mainRow, 7).setValue(imageIds.join(","));
-    }
-    if (extraNote) {
-      const currentNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
-      sheet.getRange(mainRow, 12).setValue(currentNote ? `${currentNote} | ${extraNote}` : extraNote);
-    }
+/**
+ * Chia 1 cụm có nhiều tin rao thành nhiều bài: tin thứ k lấy ảnh thứ k*N+1 đến (k+1)*N.
+ * Tin đầu xử lý ngay; các tin sau để WAITING, mỗi lượt chạy soạn + đăng 1 tin khi đủ khoảng cách.
+ * Ảnh thừa (nhiều hơn N ảnh/tin) để IGNORED. Text ngắn gộp vào tin đầu.
+ */
+function splitMultiListingCluster_(sheet, items, listings) {
+  const per = Number(getSheetConfig_("PHOTOS_PER_LISTING", CONFIG.PHOTOS_PER_LISTING));
+  const gapMin = Number(getSheetConfig_("LISTING_GAP_MINUTES", CONFIG.LISTING_GAP_MINUTES));
+  const images = items.filter(it => it.driveFileId && !it.driveFileId.startsWith("ERR"));
+  const listingRows = listings.map(l => l.rowIndex);
+  const imageRows = images.map(im => im.rowIndex);
 
-    // Nhiều tin rao khác nhau bị gộp chung (cùng người gửi, gửi liền nhau): không tự đăng, để anh tách/duyệt tay
-    const listingCount = items.filter(it => it.text.length >= 25).length;
-    const isMultiListing = listingCount > 1;
-    if (isMultiListing) {
-      const multiNote = `Có ${listingCount} tin rao gộp chung, ${imageIds.length} ảnh: cần tách hoặc duyệt tay, không tự đăng`;
-      const curNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
-      sheet.getRange(mainRow, 12).setValue(curNote ? `${curNote} | ${multiNote}` : multiNote);
-    }
+  items.forEach(it => {
+    if (listingRows.indexOf(it.rowIndex) >= 0 || imageRows.indexOf(it.rowIndex) >= 0) return;
+    sheet.getRange(it.rowIndex, 8).setValue("MERGED");
+    sheet.getRange(it.rowIndex, 12).setValue(`Gộp vào dòng ${listings[0].rowIndex}`);
+  });
 
+  listings.forEach((lst, k) => {
+    const mine = images.slice(k * per, (k + 1) * per);
+    mine.forEach(im => {
+      sheet.getRange(im.rowIndex, 8).setValue("MERGED");
+      sheet.getRange(im.rowIndex, 12).setValue(`Gộp vào dòng ${lst.rowIndex}`);
+    });
+    if (mine.length > 0) {
+      sheet.getRange(lst.rowIndex, 7).setValue(mine.map(im => im.driveFileId).join(","));
+    }
+    let note = `Tin rao ${k + 1}/${listings.length}, ${mine.length} ảnh`;
+    if (k > 0) {
+      sheet.getRange(lst.rowIndex, 8).setValue("WAITING");
+      note += `, chờ ${gapMin} phút sau tin trước rồi mới soạn và đăng`;
+    }
+    appendNote_(sheet, lst.rowIndex, note);
+  });
+
+  images.slice(listings.length * per).forEach(im => {
+    sheet.getRange(im.rowIndex, 8).setValue("IGNORED");
+    sheet.getRange(im.rowIndex, 12).setValue(`Ảnh thừa: mỗi tin rao chỉ lấy ${per} ảnh`);
+  });
+}
+
+/**
+ * Mỗi lượt chạy: soạn + đăng tối đa 1 tin WAITING (sớm nhất), khi đã cách tin trước đủ LISTING_GAP_MINUTES.
+ */
+function processWaitingListings_() {
+  const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return;
+
+  const values = sheet.getRange(2, 1, lastRow - 1, 12).getValues();
+  let target = -1;
+  for (let i = 0; i < values.length; i++) {
+    if (String(values[i][7] || "").trim() === "WAITING") { target = i; break; }
+  }
+  if (target < 0) return;
+
+  const gapMs = Number(getSheetConfig_("LISTING_GAP_MINUTES", CONFIG.LISTING_GAP_MINUTES)) * 60000;
+  const props = PropertiesService.getScriptProperties();
+  const last = Number(props.getProperty(LAST_SPLIT_LISTING_KEY) || 0);
+  if (Date.now() - last < gapMs) return;
+
+  props.setProperty(LAST_SPLIT_LISTING_KEY, String(Date.now()));
+  const rowNum = target + 2;
+  const text = String(values[target][4] || "").trim();
+  const ids = parseDriveIds_(values[target][6]);
+  draftListingRow_(sheet, rowNum, text, ids, getKnowledgeBaseText_());
+}
+
+/**
+ * Soạn bài AI cho 1 tin rao (lấy ảnh mẫu nếu không có ảnh) rồi để READY (tự đăng) hoặc DRAFTED.
+ */
+function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
+  let ids = imageIds.slice();
+  if (ids.length === 0) {
     try {
-      if (knowledgeBase === null) {
-        knowledgeBase = getKnowledgeBaseText_();
+      const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
+      if (fallbackIds.length > 0) {
+        ids = fallbackIds;
+        appendNote_(sheet, rowNum, `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`);
       }
-      const aiResult = callGeminiRewriteBDS(combinedText, knowledgeBase);
-      
-      if (aiResult.startsWith("SKIP_NOT_BDS")) {
-        sheet.getRange(mainRow, 8).setValue("IGNORED");
-        sheet.getRange(mainRow, 12).setValue("AI xác định không phải tin rao BĐS");
-      } else {
-        sheet.getRange(mainRow, 9).setValue(aiResult);
-        if (CONFIG.AUTO_PUBLISH && !isMultiListing) {
-          sheet.getRange(mainRow, 8).setValue("READY");
-          sheet.getRange(mainRow, 10).setValue(true);
-        } else {
-          sheet.getRange(mainRow, 8).setValue("DRAFTED");
-        }
-      }
-    } catch (aiErr) {
-      sheet.getRange(mainRow, 8).setValue("ERROR");
-      sheet.getRange(mainRow, 12).setValue("Lỗi Vertex AI: " + aiErr.message);
+    } catch (fbImgErr) {
+      appendNote_(sheet, rowNum, "Không lấy được ảnh mẫu: " + fbImgErr.message);
     }
   }
+  if (ids.length > 0) {
+    sheet.getRange(rowNum, 7).setValue(ids.join(","));
+  }
+
+  try {
+    const aiResult = callGeminiRewriteBDS(text, knowledgeBase);
+    if (aiResult.startsWith("SKIP_NOT_BDS")) {
+      sheet.getRange(rowNum, 8).setValue("IGNORED");
+      appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS");
+    } else {
+      sheet.getRange(rowNum, 9).setValue(aiResult);
+      if (CONFIG.AUTO_PUBLISH) {
+        sheet.getRange(rowNum, 8).setValue("READY");
+        sheet.getRange(rowNum, 10).setValue(true);
+      } else {
+        sheet.getRange(rowNum, 8).setValue("DRAFTED");
+      }
+    }
+  } catch (aiErr) {
+    sheet.getRange(rowNum, 8).setValue("ERROR");
+    appendNote_(sheet, rowNum, "Lỗi Vertex AI: " + aiErr.message);
+  }
+}
+
+function appendNote_(sheet, rowNum, text) {
+  const cur = String(sheet.getRange(rowNum, 12).getValue() || "").trim();
+  sheet.getRange(rowNum, 12).setValue(cur ? `${cur} | ${text}` : text);
+}
+
+function parseDriveIds_(raw) {
+  return String(raw || "").split(",").map(x => x.trim()).filter(id => id && !id.startsWith("ERR"));
 }
 
 /**
@@ -462,7 +550,7 @@ function publishApprovedPostsToFacebook() {
     const driveIdsRaw = String(values[i][6] || "").trim(); // G: Drive_File_ID
     const noteRaw = String(values[i][11] || "").trim();    // L: Note
 
-    if (status.toUpperCase() === "POSTED" || status === "IGNORED" || status === "MERGED") continue;
+    if (status.toUpperCase() === "POSTED" || status === "IGNORED" || status === "MERGED" || status === "WAITING") continue;
     if (!isApproved && status !== "READY") continue;
 
     const fileIds = driveIdsRaw
