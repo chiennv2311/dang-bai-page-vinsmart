@@ -92,7 +92,7 @@ function getScriptProp_(key) {
 function getPageTokenOrEmpty_(prop) {
   const props = PropertiesService.getScriptProperties();
   const val = props.getProperty(prop) || props.getProperty((CONFIG.OLD_TOKEN_PROPS || {})[prop] || "") || "";
-  return String(val).trim();
+  return String(val).replace(/\s+/g, "");
 }
 
 function getPageToken_(prop) {
