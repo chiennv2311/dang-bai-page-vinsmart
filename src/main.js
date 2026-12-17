@@ -14,6 +14,8 @@ const CONFIG = {
   //   TOKEN_PAGE_LUMI = page "Cho thuê căn hộ Lumi Hà Nội" (tin cho thuê, nhóm Zalo AI ĐĂNG THUÊ)
   // Tạo hoặc thay token: dán user token vào FB_USER_TOKEN rồi chạy taoTokenPage().
   MAX_VIDEO_MB: 45,
+  // Đăng lỗi thì tự thử lại ở lượt chạy sau (1 phút/lượt), tối đa ngần này lần, rồi mới báo lỗi
+  MAX_PUBLISH_RETRIES: 2,
   MAI_PAGE_ID: "153864567804865",
   MAI_TOKEN_PROP: "TOKEN_PAGE_MAI",
   LUMI_PAGE_ID: "987983447742669",
@@ -677,6 +679,11 @@ function publishApprovedPostsToFacebook() {
     const targetTokenProp = isRentalPage ? CONFIG.LUMI_TOKEN_PROP : CONFIG.MAI_TOKEN_PROP;
     const targetPageLabel = isRentalPage ? "Fanpage cho thuê Lumi Hà Nội" : "Fanpage Vinhomes Smart City - Mai BĐS";
 
+    // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note); thẻ page đích luôn giữ lại
+    const retryMatch = noteRaw.match(/\[RETRY:(\d+)\]/);
+    const prevRetries = retryMatch ? parseInt(retryMatch[1], 10) : 0;
+    const keptTags = noteRaw.includes(CONFIG.RENTAL_TAG) ? CONFIG.RENTAL_TAG : "";
+
     try {
       const pageAccessToken = getPageToken_(targetTokenProp);
       let postId = "";
@@ -699,8 +706,10 @@ function publishApprovedPostsToFacebook() {
       sheet.getRange(rowNum, 11).setValue(postId);
       
       const latencySec = Math.round((Date.now() - new Date(values[i][0]).getTime()) / 1000);
-      const postNote = `Đăng thành công lúc ${timeStr} (trễ ${latencySec} giây từ tin đầu)`;
-      sheet.getRange(rowNum, 12).setValue(noteRaw ? `${noteRaw} | ${postNote}` : postNote);
+      const retryNote = prevRetries > 0 ? ` (được ở lần thử thứ ${prevRetries + 1})` : "";
+      const postNote = `Đăng thành công lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)`;
+      const baseNote = prevRetries > 0 ? keptTags : noteRaw;
+      sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
       sendPublishNotificationEmail_({
         success: true,
@@ -715,10 +724,19 @@ function publishApprovedPostsToFacebook() {
     } catch (fbErr) {
       const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
       sheet.getRange(rowNum, 8).setValue("ERROR");
-      sheet.getRange(rowNum, 10).setValue(false); // bỏ tích Approve: không tự thử lại mỗi phút; tích lại để đăng lại
+
+      // Còn lượt thử: giữ tích Approve để lượt chạy sau (1 phút) tự đăng lại, chưa gửi email
+      if (prevRetries < CONFIG.MAX_PUBLISH_RETRIES) {
+        const n = prevRetries + 1;
+        const retryNote = `[RETRY:${n}] Lỗi đăng FB lần ${n}: ${fbErr.message} | Tự thử lại sau 1 phút`;
+        sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${retryNote}` : retryNote);
+        continue;
+      }
+
+      // Hết lượt: bỏ tích Approve, báo email. Tích lại Approve thì được thử lại từ đầu.
+      sheet.getRange(rowNum, 10).setValue(false);
       // Giữ lại thẻ page đích ([TARGET:...]) để lần tích lại Approve vẫn đăng đúng page
-      const keptTags = noteRaw.includes(CONFIG.RENTAL_TAG) ? CONFIG.RENTAL_TAG : "";
-      const errNote = "Lỗi đăng FB: " + fbErr.message + " | Tích lại Approve để đăng lại";
+      const errNote = `Lỗi đăng FB (đã thử ${prevRetries + 1} lần): ${fbErr.message} | Tích lại Approve để đăng lại`;
       sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
       sendPublishNotificationEmail_({
