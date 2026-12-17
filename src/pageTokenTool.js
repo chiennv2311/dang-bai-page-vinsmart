@@ -46,9 +46,11 @@ function taoTokenPage() {
   }
 
   const userExp = tokenExpiry_(userToken, userToken);
-  if (userExp.expiresAt > 0 && userExp.expiresAt * 1000 - Date.now() < 24 * 3600 * 1000) {
-    Logger.log("Cảnh báo: user token còn dưới 1 ngày, token page lấy từ nó cũng sẽ hết hạn. " +
-      "Nên bấm 'Extend Access Token' ở Access Token Tool rồi dán lại.");
+  // Token ngắn hạn (khoảng 1-2 giờ) tạo ra token page cũng hết hạn theo: dừng, không ghi đè token đang chạy
+  if (userExp.expiresAt > 0 && userExp.expiresAt * 1000 - Date.now() < 7 * 24 * 3600 * 1000) {
+    throw new Error("User token là token NGẮN HẠN (" + userExp.label + "), chưa lưu gì. " +
+      "Dán token vào Access Token Debugger (developers.facebook.com/tools/debug/accesstoken), bấm " +
+      "'Gia hạn mã truy cập' (Extend Access Token), copy token mới vào FB_USER_TOKEN rồi chạy lại.");
   }
 
   // 3. Lấy token page Mai và page Lumi, lưu vào 2 biến cố định
