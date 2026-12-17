@@ -78,8 +78,13 @@ function taoTokenPage() {
       return;
     }
     props.setProperty(key, p.access_token);
+    // Các khoá script đăng bài đang đọc: page Mai BĐS dùng FB_PAGE_TOKEN, page cho thuê dùng PAGE_CHO_THUE_TOKEN
+    const extra = [];
+    if (p.id === CONFIG.FB_PAGE_ID) { props.setProperty(CONFIG.FB_TOKEN_PROP, p.access_token); extra.push(CONFIG.FB_TOKEN_PROP); }
+    const rentalId = props.getProperty("RENTAL_PAGE_ID") || CONFIG.RENTAL_FB_PAGE_ID;
+    if (rentalId && p.id === rentalId) { props.setProperty(CONFIG.RENTAL_TOKEN_PROP, p.access_token); extra.push(CONFIG.RENTAL_TOKEN_PROP); }
     const exp = tokenExpiry_(p.access_token, userToken);
-    lines.push(`- ${p.name} (${p.id}${p.username ? ", " + p.username : ""}): ĐÃ LƯU ${key} | ${exp.label}`);
+    lines.push(`- ${p.name} (${p.id}${p.username ? ", " + p.username : ""}): ĐÃ LƯU ${key}${extra.length ? " + " + extra.join(", ") : ""} | ${exp.label}`);
   });
 
   props.deleteProperty(USER_TOKEN_PROP_);
