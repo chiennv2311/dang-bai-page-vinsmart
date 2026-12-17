@@ -8,24 +8,20 @@ const CONFIG = {
   FALLBACK_IMAGE_FOLDER_ID: "1S510iW-MtVcjWAwPuWubvdHE8Bjj-byp",
   FALLBACK_IMAGE_COUNT: 3,
   
-  // Cấu hình Fanpage 1: Vinhomes Smart City (Luồng BĐS qua AI)
-  FB_PAGE_ID: "153864567804865",
-  FB_TOKEN_PROP: "FB_PAGE_TOKEN",
+  // ===== 2 FANPAGE ĐĂNG TỰ ĐỘNG =====
+  // Token mỗi page lưu ở Script Properties với tên cố định:
+  //   TOKEN_PAGE_MAI  = page "Vinhomes Smart City - Mai BĐS" (tin chuyển nhượng)
+  //   TOKEN_PAGE_LUMI = page "Cho thuê căn hộ Lumi Hà Nội" (tin cho thuê, nhóm Zalo AI ĐĂNG THUÊ)
+  // Tạo hoặc thay token: dán user token vào FB_USER_TOKEN rồi chạy taoTokenPage().
+  MAI_PAGE_ID: "153864567804865",
+  MAI_TOKEN_PROP: "TOKEN_PAGE_MAI",
+  LUMI_PAGE_ID: "987983447742669",
+  LUMI_TOKEN_PROP: "TOKEN_PAGE_LUMI",
+  // Tên biến cũ: chỉ đọc tạm khi chưa có tên mới; taoTokenPage() tự xoá sau khi lưu tên mới.
+  OLD_TOKEN_PROPS: { TOKEN_PAGE_MAI: "FB_PAGE_TOKEN", TOKEN_PAGE_LUMI: "PAGE_CHO_THUE_TOKEN" },
 
-  // Cấu hình Fanpage 2: Tân Thời Đại (Đăng thẳng tin bắt đầu bằng "TTD fanpage")
-  TTD_FB_PAGE_ID: "184671898808849",
-  TTD_FB_TOKEN_PROP: "PAGE_TOKEN_184671898808849",
-  TTD_TAG: "[TARGET:TTD_FANPAGE]",
-
-  // Cấu hình Fanpage 3: page cho thuê "Chung cư cao cấp giá tốt Lumi Hà Nội".
-  // Tin lên page này: mọi tin từ nhóm Zalo cho thuê (RENTAL_GROUP_IDS, nhiều nhóm cách nhau
-  // dấu phẩy) + tin có chữ "cho thuê" từ nhóm khác. Tin bán vẫn lên page Mai BĐS.
-  // Token page: Script Property PAGE_CHO_THUE_TOKEN (anh tự dán) hoặc PAGE_TOKEN_<id> do taoTokenPage() ghi.
-  // ID page tự lấy từ token và lưu lại; điền RENTAL_FB_PAGE_ID nếu muốn cố định.
-  // Chưa có token page thì tin cho thuê vẫn lên page Mai như cũ.
-  RENTAL_PAGE_USERNAME: "chungcucaocapgiatotlumihanoi",
-  RENTAL_FB_PAGE_ID: "",
-  RENTAL_TOKEN_PROP: "PAGE_CHO_THUE_TOKEN",
+  // Tin lên page Lumi: mọi tin từ nhóm Zalo cho thuê (RENTAL_GROUP_IDS, nhiều nhóm cách nhau
+  // dấu phẩy) + tin có chữ "cho thuê" từ nhóm khác. Tin bán lên page Mai BĐS.
   RENTAL_GROUP_IDS: "8492728004877607449", // nhóm Zalo "AI ĐĂNG THUÊ"
   RENTAL_GROUP_IDS_PROP: "RENTAL_GROUP_IDS",  // Script Property (nếu có) thay cho danh sách trên
   RENTAL_TAG: "[TARGET:RENTAL_PAGE]",
@@ -87,6 +83,22 @@ function getScriptProp_(key) {
     throw new Error(`Chưa khai báo "${key}" trong Script Properties!`);
   }
   return val.trim();
+}
+
+/**
+ * Token page theo tên mới (TOKEN_PAGE_MAI / TOKEN_PAGE_LUMI), chưa có thì đọc tạm tên cũ.
+ * Trả "" nếu chưa có token nào.
+ */
+function getPageTokenOrEmpty_(prop) {
+  const props = PropertiesService.getScriptProperties();
+  const val = props.getProperty(prop) || props.getProperty((CONFIG.OLD_TOKEN_PROPS || {})[prop] || "") || "";
+  return String(val).trim();
+}
+
+function getPageToken_(prop) {
+  const val = getPageTokenOrEmpty_(prop);
+  if (!val) throw new Error(`Chưa có "${prop}" trong Script Properties. Chạy taoTokenPage() để tạo.`);
+  return val;
 }
 
 /**
@@ -248,8 +260,8 @@ function runAutomationPipeline(lockWaitMs) {
 
 /**
  * Gom các dòng NEW của cùng Sender_ID (đợi hết cửa sổ gom, mặc định 15 giây):
- * - Nhánh 1: Nếu bắt đầu bằng "TTD fanpage" -> Cắt tiền tố, giữ nguyên nội dung & ảnh thật, đăng lên Page TTĐ
- * - Nhánh 2: Tin BĐS -> Gọi Vertex AI viết bài + lấy 3 ảnh mẫu nếu thiếu ảnh, đăng lên Page Vinhomes
+ * - Tin bắt đầu bằng "TTD fanpage": bỏ qua (không còn đăng page TTĐ)
+ * - Tin BĐS -> Vertex AI soạn bài; tin cho thuê lên page Lumi, tin chuyển nhượng lên page Mai BĐS
  */
 function processNewMessagesWithAI() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
@@ -295,38 +307,11 @@ function processNewMessagesWithAI() {
     const ttdMatch = combinedText.match(/^ttd\s+fanpage\s*[:\-–]?\s*([\s\S]*)$/i);
 
     if (ttdMatch) {
-      const cleanContent = (ttdMatch[1] || "").trim();
-
-      if (!cleanContent && imageIds.length === 0) {
-        items.forEach(it => {
-          sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
-          sheet.getRange(it.rowIndex, 12).setValue("Tin TTD fanpage trống nội dung và ảnh");
-        });
-        continue;
-      }
-
-      if (items.length > 1) {
-        for (let j = 1; j < items.length; j++) {
-          sheet.getRange(items[j].rowIndex, 8).setValue("MERGED");
-          sheet.getRange(items[j].rowIndex, 12).setValue(`Gộp vào dòng ${mainRow}`);
-        }
-      }
-
-      if (imageIds.length > 0) {
-        sheet.getRange(mainRow, 7).setValue(imageIds.join(","));
-      }
-
-      const currentNote = String(sheet.getRange(mainRow, 12).getValue() || "").trim();
-      const targetNote = `${CONFIG.TTD_TAG} Đăng trực tiếp lên Fanpage TTĐ`;
-      sheet.getRange(mainRow, 12).setValue(currentNote ? `${currentNote} | ${targetNote}` : targetNote);
-
-      sheet.getRange(mainRow, 9).setValue(cleanContent);
-      if (CONFIG.AUTO_PUBLISH) {
-        sheet.getRange(mainRow, 8).setValue("READY");
-        sheet.getRange(mainRow, 10).setValue(true);
-      } else {
-        sheet.getRange(mainRow, 8).setValue("DRAFTED");
-      }
+      // Không còn đăng page Tân Thời Đại: bỏ qua tin "TTD fanpage"
+      items.forEach(it => {
+        sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
+        sheet.getRange(it.rowIndex, 12).setValue("Tin TTD fanpage: không còn đăng page TTĐ");
+      });
       continue;
     }
 
@@ -584,82 +569,10 @@ function isRentalGroup_(groupId) {
 }
 
 /**
- * Tên Script Property chứa token page cho thuê: ưu tiên PAGE_CHO_THUE_TOKEN, sau đó PAGE_TOKEN_<id>.
- */
-function getRentalTokenProp_() {
-  const props = PropertiesService.getScriptProperties();
-  if (props.getProperty(CONFIG.RENTAL_TOKEN_PROP)) return CONFIG.RENTAL_TOKEN_PROP;
-  const id = CONFIG.RENTAL_FB_PAGE_ID ||
-    props.getProperty("PAGE_ID_" + CONFIG.RENTAL_PAGE_USERNAME.toLowerCase()) || "";
-  return id && props.getProperty("PAGE_TOKEN_" + id) ? "PAGE_TOKEN_" + id : "";
-}
-
-/**
- * ID page cho thuê. Trả "" khi chưa có token (tin cho thuê đi page Mai như cũ).
- * Với PAGE_CHO_THUE_TOKEN: hỏi Facebook /me bằng chính token đó để lấy ID page, lưu vào RENTAL_PAGE_ID.
+ * ID page Lumi khi đã có token page Lumi, chưa có thì "" (tin cho thuê soạn như tin thường).
  */
 function getRentalPageId_() {
-  const tokenProp = getRentalTokenProp_();
-  if (!tokenProp) return "";
-  if (tokenProp !== CONFIG.RENTAL_TOKEN_PROP) return tokenProp.replace("PAGE_TOKEN_", "");
-  if (CONFIG.RENTAL_FB_PAGE_ID) return CONFIG.RENTAL_FB_PAGE_ID;
-
-  const props = PropertiesService.getScriptProperties();
-  const token = props.getProperty(CONFIG.RENTAL_TOKEN_PROP).trim();
-  const cacheKey = "RENTAL_PAGE_ID";
-  const cachedFor = props.getProperty("RENTAL_PAGE_ID_TOKEN_TAIL");
-  const tail = token.slice(-8);
-  if (props.getProperty(cacheKey) && cachedFor === tail) return props.getProperty(cacheKey);
-
-  // fan_count chỉ có ở Page: token người dùng sẽ báo lỗi ở đây thay vì đăng nhầm lên trang cá nhân
-  const res = UrlFetchApp.fetch(
-    "https://graph.facebook.com/v21.0/me?fields=id,name,fan_count&access_token=" + encodeURIComponent(token),
-    { muteHttpExceptions: true });
-  const body = JSON.parse(res.getContentText() || "{}");
-  if (res.getResponseCode() !== 200 || !body.id) {
-    const msg = (body.error && body.error.message) || ("HTTP " + res.getResponseCode());
-    throw new Error("Token PAGE_CHO_THUE_TOKEN không dùng được (cần token của PAGE, không phải token cá nhân): " + msg);
-  }
-  props.setProperty(cacheKey, body.id);
-  props.setProperty("RENTAL_PAGE_ID_TOKEN_TAIL", tail);
-  console.log(`Page cho thuê: ${body.name} (id ${body.id})`);
-  return body.id;
-}
-
-/**
- * Chạy tay trong editor để kiểm tra token page cho thuê và ID nhóm Zalo đã khai báo.
- */
-function kiemTraPageChoThue() {
-  const tokenProp = getRentalTokenProp_();
-  if (!tokenProp) {
-    console.log("Chưa có token page cho thuê (PAGE_CHO_THUE_TOKEN). Tin cho thuê đang đi page Mai.");
-    return;
-  }
-  const pageId = getRentalPageId_();
-  console.log(`Token lấy từ ${tokenProp}, đăng lên page id ${pageId}`);
-  const groups = PropertiesService.getScriptProperties().getProperty(CONFIG.RENTAL_GROUP_IDS_PROP) || CONFIG.RENTAL_GROUP_IDS || "(chưa khai báo)";
-  console.log("Nhóm Zalo cho thuê (RENTAL_GROUP_IDS): " + groups);
-
-  // Kiểm tra quyền của token (không in token ra log)
-  const token = getScriptProp_(tokenProp);
-  const dbg = JSON.parse(UrlFetchApp.fetch(
-    "https://graph.facebook.com/v21.0/debug_token?input_token=" + encodeURIComponent(token) +
-    "&access_token=" + encodeURIComponent(token), { muteHttpExceptions: true }).getContentText());
-  if (dbg.error) {
-    console.log("Không đọc được quyền token: " + dbg.error.message);
-  } else {
-    const d = dbg.data || {};
-    const exp = d.expires_at ? new Date(d.expires_at * 1000).toLocaleString("vi-VN") : "không hết hạn";
-    console.log(`Loại token: ${d.type}, app: ${d.application} (${d.app_id}), hợp lệ: ${d.is_valid}, hết hạn: ${exp}`);
-    console.log("Quyền (scopes): " + (d.scopes || []).join(", "));
-    const need = ["pages_manage_posts", "pages_read_engagement", "pages_show_list"];
-    const missing = need.filter(x => !(d.scopes || []).includes(x));
-    console.log(missing.length ? "THIẾU QUYỀN: " + missing.join(", ") : "Đủ quyền đăng bài cơ bản.");
-  }
-  const me = JSON.parse(UrlFetchApp.fetch(
-    "https://graph.facebook.com/v21.0/me?fields=id,name,tasks&access_token=" + encodeURIComponent(token),
-    { muteHttpExceptions: true }).getContentText());
-  console.log("Page: " + (me.name || "") + " | tasks: " + JSON.stringify(me.tasks || me.error || null));
+  return getPageTokenOrEmpty_(CONFIG.LUMI_TOKEN_PROP) ? CONFIG.LUMI_PAGE_ID : "";
 }
 
 /**
@@ -755,25 +668,16 @@ function publishApprovedPostsToFacebook() {
 
     if (!draftText && fileIds.length === 0) continue;
 
-    // Xác định Fanpage đích dựa trên thẻ trong cột Note
-    const isTtdPage = noteRaw.includes(CONFIG.TTD_TAG);
+    // Fanpage đích: tin cho thuê (thẻ trong Note hoặc từ nhóm cho thuê) lên Lumi, còn lại lên Mai BĐS
+    if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
-    const isRentalPage = !isTtdPage && (noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw));
-    let targetPageId = CONFIG.FB_PAGE_ID;
-    let targetTokenProp = CONFIG.FB_TOKEN_PROP;
-    let targetPageLabel = "Fanpage Vinhomes Smart City - Mai BĐS";
-    if (isTtdPage) {
-      targetPageId = CONFIG.TTD_FB_PAGE_ID;
-      targetTokenProp = CONFIG.TTD_FB_TOKEN_PROP;
-      targetPageLabel = "Fanpage Tân Thời Đại";
-    } else if (isRentalPage) {
-      targetPageId = getRentalPageId_();
-      targetTokenProp = getRentalTokenProp_() || CONFIG.RENTAL_TOKEN_PROP;
-      targetPageLabel = "Fanpage cho thuê Lumi Hà Nội";
-    }
+    const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
+    const targetPageId = isRentalPage ? CONFIG.LUMI_PAGE_ID : CONFIG.MAI_PAGE_ID;
+    const targetTokenProp = isRentalPage ? CONFIG.LUMI_TOKEN_PROP : CONFIG.MAI_TOKEN_PROP;
+    const targetPageLabel = isRentalPage ? "Fanpage cho thuê Lumi Hà Nội" : "Fanpage Vinhomes Smart City - Mai BĐS";
 
     try {
-      const pageAccessToken = getScriptProp_(targetTokenProp);
+      const pageAccessToken = getPageToken_(targetTokenProp);
       let postId = "";
 
       if (fileIds.length === 0) {
@@ -805,7 +709,7 @@ function publishApprovedPostsToFacebook() {
       sheet.getRange(rowNum, 8).setValue("ERROR");
       sheet.getRange(rowNum, 10).setValue(false); // bỏ tích Approve: không tự thử lại mỗi phút; tích lại để đăng lại
       // Giữ lại thẻ page đích ([TARGET:...]) để lần tích lại Approve vẫn đăng đúng page
-      const keptTags = [CONFIG.TTD_TAG, CONFIG.RENTAL_TAG].filter(t => noteRaw.includes(t)).join(" ");
+      const keptTags = noteRaw.includes(CONFIG.RENTAL_TAG) ? CONFIG.RENTAL_TAG : "";
       const errNote = "Lỗi đăng FB: " + fbErr.message + " | Tích lại Approve để đăng lại";
       sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
@@ -988,19 +892,19 @@ function createJsonResponse(obj) {
 }
 
 /**
- * Hàm kiểm tra toàn bộ kết nối: Token 2 Fanpage, tab Kiến thức và 2 Folder ảnh
+ * Hàm kiểm tra toàn bộ kết nối: Token 2 Fanpage (Mai, Lumi), tab Kiến thức và 2 Folder ảnh
  */
 function testPermissions() {
   const secretToken = getScriptProp_("SECRET_TOKEN");
-  const fbToken = getScriptProp_(CONFIG.FB_TOKEN_PROP);
-  const ttdToken = getScriptProp_(CONFIG.TTD_FB_TOKEN_PROP);
+  const maiToken = getPageTokenOrEmpty_(CONFIG.MAI_TOKEN_PROP);
+  const lumiToken = getPageTokenOrEmpty_(CONFIG.LUMI_TOKEN_PROP);
   const kb = getKnowledgeBaseText_();
   const folder = DriveApp.getFolderById(CONFIG.DRIVE_FOLDER_ID);
   const fallbackFolder = DriveApp.getFolderById(CONFIG.FALLBACK_IMAGE_FOLDER_ID);
   Logger.log(
     "OK! SECRET len: " + secretToken.length +
-    " | FB_Vinhomes len: " + fbToken.length +
-    " | FB_TTD len: " + ttdToken.length +
+    " | TOKEN_PAGE_MAI len: " + maiToken.length +
+    " | TOKEN_PAGE_LUMI len: " + lumiToken.length +
     " | KB len: " + kb.length +
     " | Folder Zalo: " + folder.getName() +
     " | Kho ảnh mẫu: " + fallbackFolder.getName()

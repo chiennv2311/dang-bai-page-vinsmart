@@ -1,17 +1,16 @@
 // ================= CÔNG CỤ TẠO TOKEN FANPAGE (L5 Publish) =================
-// Dùng lại được cho mọi page: lấy 1 user token (đã gia hạn) từ Graph API Explorer,
-// dán vào Script Properties với khoá FB_USER_TOKEN, rồi chạy hàm taoTokenPage().
-// Script tự đổi sang Page Access Token không hết hạn và lưu vào Script Properties
-// với khoá PAGE_TOKEN_<id page>. Token không bao giờ được in ra log.
+// Lấy 1 user token từ Graph API Explorer (tick page Mai BĐS + page Lumi), dán vào
+// Script Properties với khoá FB_USER_TOKEN, rồi chạy hàm taoTokenPage().
+// Script lưu token page không hết hạn vào đúng 2 biến: TOKEN_PAGE_MAI, TOKEN_PAGE_LUMI,
+// rồi xoá các biến tên cũ. Token không bao giờ được in ra log.
 
 const FB_GRAPH_VERSION_ = "v21.0";
 const USER_TOKEN_PROP_ = "FB_USER_TOKEN";
 const REQUIRED_PAGE_SCOPES_ = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
 
 /**
- * Chạy tay trong editor. Đọc FB_USER_TOKEN, lưu token từng page anh quản lý,
- * xoá FB_USER_TOKEN sau khi xong.
- * - Page đã có PAGE_TOKEN_<id> thì giữ nguyên, trừ khi Script Properties có GHI_DE_TOKEN = TRUE.
+ * Chạy tay trong editor. Đọc FB_USER_TOKEN, lưu token page Mai vào TOKEN_PAGE_MAI và
+ * page Lumi vào TOKEN_PAGE_LUMI (luôn ghi đè), xoá FB_USER_TOKEN và các biến tên cũ.
  * - Có FB_APP_ID + FB_APP_SECRET thì tự gia hạn user token (khỏi bấm Extend ở Access Token Tool).
  */
 function taoTokenPage() {
@@ -52,72 +51,93 @@ function taoTokenPage() {
       "Nên bấm 'Extend Access Token' ở Access Token Tool rồi dán lại.");
   }
 
-  // 3. Lấy token từng page và lưu
-  const overwrite = String(props.getProperty("GHI_DE_TOKEN") || "").toUpperCase() === "TRUE";
+  // 3. Lấy token page Mai và page Lumi, lưu vào 2 biến cố định
   const pages = graphGet_("me/accounts", {
-    fields: "id,name,username,access_token,tasks",
+    fields: "id,name,access_token,tasks",
     limit: 100,
     access_token: userToken
   }).data || [];
 
-  if (pages.length === 0) {
-    throw new Error("Token không thấy page nào. Ở bước đăng nhập Facebook, nhớ tích chọn page cần đăng.");
-  }
+  const targets = {};
+  targets[CONFIG.MAI_PAGE_ID] = CONFIG.MAI_TOKEN_PROP;
+  targets[CONFIG.LUMI_PAGE_ID] = CONFIG.LUMI_TOKEN_PROP;
 
   const lines = [];
+  const saved = {};
   pages.forEach(p => {
-    const key = "PAGE_TOKEN_" + p.id;
-    if (p.username) props.setProperty("PAGE_ID_" + String(p.username).toLowerCase(), p.id);
+    const prop = targets[p.id];
+    if (!prop) return; // page khác: không dùng
     const canPost = (p.tasks || []).indexOf("CREATE_CONTENT") >= 0;
     if (!canPost) {
-      lines.push(`- ${p.name} (${p.id}): BỎ QUA, tài khoản không có quyền tạo nội dung trên page này`);
+      lines.push(`- ${p.name}: BỎ QUA, tài khoản không có quyền tạo nội dung trên page này`);
       return;
     }
-    if (props.getProperty(key) && !overwrite) {
-      lines.push(`- ${p.name} (${p.id}): đã có ${key}, giữ nguyên (đặt GHI_DE_TOKEN = TRUE nếu muốn thay)`);
-      return;
-    }
-    props.setProperty(key, p.access_token);
-    // Các khoá script đăng bài đang đọc: page Mai BĐS dùng FB_PAGE_TOKEN, page cho thuê dùng PAGE_CHO_THUE_TOKEN
-    const extra = [];
-    if (p.id === CONFIG.FB_PAGE_ID) { props.setProperty(CONFIG.FB_TOKEN_PROP, p.access_token); extra.push(CONFIG.FB_TOKEN_PROP); }
-    const rentalId = props.getProperty("RENTAL_PAGE_ID") || CONFIG.RENTAL_FB_PAGE_ID;
-    if (rentalId && p.id === rentalId) { props.setProperty(CONFIG.RENTAL_TOKEN_PROP, p.access_token); extra.push(CONFIG.RENTAL_TOKEN_PROP); }
-    const exp = tokenExpiry_(p.access_token, userToken);
-    lines.push(`- ${p.name} (${p.id}${p.username ? ", " + p.username : ""}): ĐÃ LƯU ${key}${extra.length ? " + " + extra.join(", ") : ""} | ${exp.label}`);
+    props.setProperty(prop, p.access_token);
+    saved[prop] = true;
+    lines.push(`- ${p.name}: ĐÃ LƯU ${prop} | ${tokenExpiry_(p.access_token, userToken).label}`);
+  });
+  [CONFIG.MAI_TOKEN_PROP, CONFIG.LUMI_TOKEN_PROP].forEach(prop => {
+    if (!saved[prop]) lines.push(`- ${prop}: KHÔNG có trong token, giữ nguyên (lúc tạo token nhớ tick page này)`);
   });
 
+  // 4. Dọn biến tên cũ (tên mới đã có thì tên cũ không còn dùng)
+  const removed = donBienCu_(props);
   props.deleteProperty(USER_TOKEN_PROP_);
-  props.deleteProperty("GHI_DE_TOKEN");
   Logger.log("Kết quả tạo token page:\n" + lines.join("\n") +
+    (removed.length ? "\nĐã xoá biến cũ: " + removed.join(", ") : "") +
     `\nĐã xoá ${USER_TOKEN_PROP_} khỏi Script Properties.`);
 }
 
 /**
- * Chạy tay trong editor: kiểm tra mọi token page đang lưu còn dùng được và hạn tới khi nào.
+ * Xoá các biến token tên cũ. Biến cũ của page nào chỉ xoá khi tên mới của page đó đã có.
+ */
+function donBienCu_(props) {
+  const all = props.getProperties();
+  const removed = [];
+  const drop = k => { if (k in all) { props.deleteProperty(k); removed.push(k); } };
+  Object.keys(CONFIG.OLD_TOKEN_PROPS).forEach(newKey => {
+    if (all[newKey]) drop(CONFIG.OLD_TOKEN_PROPS[newKey]);
+  });
+  if (all[CONFIG.MAI_TOKEN_PROP] && all[CONFIG.LUMI_TOKEN_PROP]) {
+    Object.keys(all).forEach(k => {
+      if (k.indexOf("PAGE_TOKEN_") === 0 || k.indexOf("PAGE_ID_") === 0) drop(k);
+    });
+    ["RENTAL_PAGE_ID", "RENTAL_PAGE_ID_TOKEN_TAIL", "GHI_DE_TOKEN"].forEach(drop);
+  }
+  return removed;
+}
+
+/**
+ * Chạy tay trong editor: kiểm tra token 2 page (Mai, Lumi) còn dùng được, đúng page, đủ quyền đăng.
  */
 function kiemTraTokenPage() {
-  const all = PropertiesService.getScriptProperties().getProperties();
-  const keys = Object.keys(all).filter(k => k === CONFIG.FB_TOKEN_PROP || k === CONFIG.RENTAL_TOKEN_PROP || k.indexOf("PAGE_TOKEN_") === 0);
-  const lines = keys.map(k => {
+  const checks = [
+    { prop: CONFIG.MAI_TOKEN_PROP, pageId: CONFIG.MAI_PAGE_ID },
+    { prop: CONFIG.LUMI_TOKEN_PROP, pageId: CONFIG.LUMI_PAGE_ID }
+  ];
+  const lines = checks.map(c => {
+    const token = getPageTokenOrEmpty_(c.prop);
+    if (!token) return `- ${c.prop}: CHƯA CÓ`;
+    const props = PropertiesService.getScriptProperties();
+    const src = props.getProperty(c.prop) ? "" : ` (đang đọc tạm tên cũ ${CONFIG.OLD_TOKEN_PROPS[c.prop]})`;
     let info = "";
     try {
-      const d = graphGet_("debug_token", { input_token: all[k], access_token: all[k] }).data || {};
+      const d = graphGet_("debug_token", { input_token: token, access_token: token }).data || {};
       const need = ["pages_manage_posts", "pages_read_engagement", "pages_show_list"];
       const missing = need.filter(x => !(d.scopes || []).includes(x));
-      info = ` | app ${d.application || "?"} | hợp lệ ${d.is_valid}` +
-        (missing.length ? ` | THIẾU QUYỀN: ${missing.join(", ")}` : " | đủ quyền đăng");
+      info = missing.length ? ` | THIẾU QUYỀN: ${missing.join(", ")}` : " | đủ quyền đăng";
     } catch (e) {
       info = " | không đọc được quyền: " + e.message;
     }
     try {
-      const me = graphGet_("me", { fields: "id,name", access_token: all[k] });
-      return `- ${k}: ${me.name} (${me.id}) | ${tokenExpiry_(all[k], all[k]).label}${info}`;
+      const me = graphGet_("me", { fields: "id,name", access_token: token });
+      const ok = me.id === c.pageId ? "đúng page" : `SAI PAGE (cần ${c.pageId})`;
+      return `- ${c.prop}${src}: ${me.name} | ${ok} | ${tokenExpiry_(token, token).label}${info}`;
     } catch (e) {
-      return `- ${k}: LỖI ${e.message}${info}`;
+      return `- ${c.prop}${src}: LỖI ${e.message}${info}`;
     }
   });
-  Logger.log("Token page đang lưu:\n" + (lines.join("\n") || "(chưa có)"));
+  Logger.log("Token 2 page:\n" + lines.join("\n"));
 }
 
 function tokenExpiry_(inputToken, accessToken) {
