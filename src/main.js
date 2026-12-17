@@ -639,6 +639,27 @@ function kiemTraPageChoThue() {
   console.log(`Token lấy từ ${tokenProp}, đăng lên page id ${pageId}`);
   const groups = PropertiesService.getScriptProperties().getProperty(CONFIG.RENTAL_GROUP_IDS_PROP) || CONFIG.RENTAL_GROUP_IDS || "(chưa khai báo)";
   console.log("Nhóm Zalo cho thuê (RENTAL_GROUP_IDS): " + groups);
+
+  // Kiểm tra quyền của token (không in token ra log)
+  const token = getScriptProp_(tokenProp);
+  const dbg = JSON.parse(UrlFetchApp.fetch(
+    "https://graph.facebook.com/v21.0/debug_token?input_token=" + encodeURIComponent(token) +
+    "&access_token=" + encodeURIComponent(token), { muteHttpExceptions: true }).getContentText());
+  if (dbg.error) {
+    console.log("Không đọc được quyền token: " + dbg.error.message);
+  } else {
+    const d = dbg.data || {};
+    const exp = d.expires_at ? new Date(d.expires_at * 1000).toLocaleString("vi-VN") : "không hết hạn";
+    console.log(`Loại token: ${d.type}, app: ${d.application} (${d.app_id}), hợp lệ: ${d.is_valid}, hết hạn: ${exp}`);
+    console.log("Quyền (scopes): " + (d.scopes || []).join(", "));
+    const need = ["pages_manage_posts", "pages_read_engagement", "pages_show_list"];
+    const missing = need.filter(x => !(d.scopes || []).includes(x));
+    console.log(missing.length ? "THIẾU QUYỀN: " + missing.join(", ") : "Đủ quyền đăng bài cơ bản.");
+  }
+  const me = JSON.parse(UrlFetchApp.fetch(
+    "https://graph.facebook.com/v21.0/me?fields=id,name,tasks&access_token=" + encodeURIComponent(token),
+    { muteHttpExceptions: true }).getContentText());
+  console.log("Page: " + (me.name || "") + " | tasks: " + JSON.stringify(me.tasks || me.error || null));
 }
 
 /**
@@ -736,7 +757,8 @@ function publishApprovedPostsToFacebook() {
 
     // Xác định Fanpage đích dựa trên thẻ trong cột Note
     const isTtdPage = noteRaw.includes(CONFIG.TTD_TAG);
-    const isRentalPage = !isTtdPage && noteRaw.includes(CONFIG.RENTAL_TAG);
+    const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
+    const isRentalPage = !isTtdPage && (noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw));
     let targetPageId = CONFIG.FB_PAGE_ID;
     let targetTokenProp = CONFIG.FB_TOKEN_PROP;
     let targetPageLabel = "Fanpage Vinhomes Smart City - Mai BĐS";
@@ -782,7 +804,10 @@ function publishApprovedPostsToFacebook() {
       const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
       sheet.getRange(rowNum, 8).setValue("ERROR");
       sheet.getRange(rowNum, 10).setValue(false); // bỏ tích Approve: không tự thử lại mỗi phút; tích lại để đăng lại
-      sheet.getRange(rowNum, 12).setValue("Lỗi đăng FB: " + fbErr.message + " | Tích lại Approve để đăng lại");
+      // Giữ lại thẻ page đích ([TARGET:...]) để lần tích lại Approve vẫn đăng đúng page
+      const keptTags = [CONFIG.TTD_TAG, CONFIG.RENTAL_TAG].filter(t => noteRaw.includes(t)).join(" ");
+      const errNote = "Lỗi đăng FB: " + fbErr.message + " | Tích lại Approve để đăng lại";
+      sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
       sendPublishNotificationEmail_({
         success: false,
