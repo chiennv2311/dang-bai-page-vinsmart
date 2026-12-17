@@ -15,7 +15,7 @@ const REQUIRED_PAGE_SCOPES_ = ["pages_show_list", "pages_read_engagement", "page
  */
 function taoTokenPage() {
   const props = PropertiesService.getScriptProperties();
-  let userToken = String(props.getProperty(USER_TOKEN_PROP_) || "").replace(/\s+/g, ""); // token không bao giờ có khoảng trắng: bỏ khoảng trắng lỡ dán vào
+  let userToken = cleanToken_(props.getProperty(USER_TOKEN_PROP_)); // chỉ lấy đúng đoạn token, bỏ chữ thừa lỡ dán kèm
   if (!userToken) {
     throw new Error(`Chưa có "${USER_TOKEN_PROP_}" trong Script Properties. Dán user token vào đó rồi chạy lại.`);
   }
@@ -167,4 +167,14 @@ function graphGet_(path, params) {
   const json = JSON.parse(res.getContentText());
   if (json.error) throw new Error(json.error.message);
   return json;
+}
+
+/**
+ * Lấy đúng đoạn token Facebook (bắt đầu bằng EAA, chỉ chữ và số) trong chuỗi đã dán,
+ * bỏ khoảng trắng và chữ thừa lỡ copy kèm. Không phải token FB thì trả lại chuỗi đã bỏ khoảng trắng.
+ */
+function cleanToken_(raw) {
+  const s = String(raw || "");
+  const m = s.match(/EAA[A-Za-z0-9]+/);
+  return m ? m[0] : s.replace(/\s+/g, "");
 }
