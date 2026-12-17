@@ -13,6 +13,7 @@ const CONFIG = {
   //   TOKEN_PAGE_MAI  = page "Vinhomes Smart City - Mai BĐS" (tin chuyển nhượng)
   //   TOKEN_PAGE_LUMI = page "Cho thuê căn hộ Lumi Hà Nội" (tin cho thuê, nhóm Zalo AI ĐĂNG THUÊ)
   // Tạo hoặc thay token: dán user token vào FB_USER_TOKEN rồi chạy taoTokenPage().
+  MAX_VIDEO_MB: 45,
   MAI_PAGE_ID: "153864567804865",
   MAI_TOKEN_PROP: "TOKEN_PAGE_MAI",
   LUMI_PAGE_ID: "987983447742669",
@@ -683,7 +684,14 @@ function publishApprovedPostsToFacebook() {
       if (fileIds.length === 0) {
         postId = postTextToPage(targetPageId, draftText, pageAccessToken);
       } else {
-        postId = postPhotosToPage(targetPageId, draftText, fileIds, pageAccessToken);
+        // Tin có video (sales gửi kèm): đăng thành bài video kèm nội dung. Facebook không cho
+        // trộn video và ảnh trong 1 bài, nên khi có video thì ảnh đi kèm không đăng.
+        const videoId = findFirstVideoId_(fileIds);
+        if (videoId) {
+          postId = postVideoToPage(targetPageId, draftText, videoId, pageAccessToken);
+        } else {
+          postId = postPhotosToPage(targetPageId, draftText, fileIds, pageAccessToken);
+        }
       }
 
       const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
@@ -806,6 +814,44 @@ function postTextToPage(pageId, message, pageAccessToken) {
 
   const json = JSON.parse(res.getContentText());
   if (json.error) throw new Error(json.error.message);
+  return json.id;
+}
+
+/**
+ * Trả về ID file video đầu tiên trong danh sách file Drive (theo mimeType), hoặc "" nếu không có.
+ */
+function findFirstVideoId_(driveFileIds) {
+  for (const id of driveFileIds) {
+    try {
+      if (String(DriveApp.getFileById(id).getMimeType()).indexOf("video/") === 0) return id;
+    } catch (e) {
+      // file lỗi/không đọc được: bỏ qua, để luồng ảnh xử lý như cũ
+    }
+  }
+  return "";
+}
+
+/**
+ * Đăng 1 video từ Drive lên Fanpage kèm nội dung bài (description).
+ * Apps Script chỉ gửi được tệp dưới khoảng 50MB, nên video lớn hơn 45MB sẽ báo lỗi để đăng tay.
+ */
+function postVideoToPage(pageId, message, videoFileId, pageAccessToken) {
+  const file = DriveApp.getFileById(videoFileId);
+  const sizeMb = file.getSize() / (1024 * 1024);
+  if (sizeMb > CONFIG.MAX_VIDEO_MB) {
+    throw new Error(`Video ${sizeMb.toFixed(1)}MB lớn hơn ${CONFIG.MAX_VIDEO_MB}MB, script chưa đăng được. Anh đăng tay video này.`);
+  }
+  const blob = file.getBlob().setName("video.mp4");
+  const payload = { source: blob, access_token: pageAccessToken };
+  if (message) payload.description = message;
+
+  const res = UrlFetchApp.fetch(`https://graph-video.facebook.com/v21.0/${pageId}/videos`, {
+    method: "post",
+    payload: payload,
+    muteHttpExceptions: true
+  });
+  const json = JSON.parse(res.getContentText());
+  if (json.error) throw new Error(`Lỗi đăng video: ${json.error.message}`);
   return json.id;
 }
 
