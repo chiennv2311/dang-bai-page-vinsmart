@@ -18,11 +18,16 @@ const CONFIG = {
   TTD_TAG: "[TARGET:TTD_FANPAGE]",
 
   // Cấu hình Fanpage 3: page cho thuê "Chung cư cao cấp giá tốt Lumi Hà Nội".
-  // Mọi tin CHO THUÊ đăng lên page này (tin bán vẫn lên page Mai BĐS).
-  // ID page tự lấy từ Script Properties PAGE_ID_<username> do hàm taoTokenPage() ghi;
-  // điền RENTAL_FB_PAGE_ID nếu muốn cố định. Chưa có token page thì tin cho thuê vẫn lên page Mai như cũ.
+  // Tin lên page này: mọi tin từ nhóm Zalo cho thuê (RENTAL_GROUP_IDS, nhiều nhóm cách nhau
+  // dấu phẩy) + tin có chữ "cho thuê" từ nhóm khác. Tin bán vẫn lên page Mai BĐS.
+  // Token page: Script Property PAGE_CHO_THUE_TOKEN (anh tự dán) hoặc PAGE_TOKEN_<id> do taoTokenPage() ghi.
+  // ID page tự lấy từ token và lưu lại; điền RENTAL_FB_PAGE_ID nếu muốn cố định.
+  // Chưa có token page thì tin cho thuê vẫn lên page Mai như cũ.
   RENTAL_PAGE_USERNAME: "chungcucaocapgiatotlumihanoi",
   RENTAL_FB_PAGE_ID: "",
+  RENTAL_TOKEN_PROP: "PAGE_CHO_THUE_TOKEN",
+  RENTAL_GROUP_IDS: "8492728004877607449", // nhóm Zalo "AI ĐĂNG THUÊ"
+  RENTAL_GROUP_IDS_PROP: "RENTAL_GROUP_IDS",  // Script Property (nếu có) thay cho danh sách trên
   RENTAL_TAG: "[TARGET:RENTAL_PAGE]",
   RENTAL_HOTLINE: "0963.453.610 (em Mai)",
   RENTAL_HASHTAGS: "#ChoThueChungCu #CanHoChoThue #ChoThueCanHoHaNoi #MaiBDS",
@@ -447,11 +452,20 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     sheet.getRange(rowNum, 7).setValue(ids.join(","));
   }
 
-  const rentalPageId = isRentalListing_(text) ? getRentalPageId_() : "";
+  const groupId = String(sheet.getRange(rowNum, 2).getValue() || "").trim();
+  let rentalPageId = "";
+  const fromRentalGroup = isRentalGroup_(groupId);
+  if (fromRentalGroup || isRentalListing_(text)) {
+    try {
+      rentalPageId = getRentalPageId_();
+    } catch (rentErr) {
+      appendNote_(sheet, rowNum, "Không đăng được page cho thuê, tạm soạn như tin thường: " + rentErr.message);
+    }
+  }
 
   try {
     const aiResult = rentalPageId
-      ? callGeminiRewriteRental(text, knowledgeBase)
+      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup)
       : callGeminiRewriteBDS(text, knowledgeBase);
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
@@ -560,20 +574,77 @@ function isRentalListing_(text) {
 }
 
 /**
- * ID page cho thuê: CONFIG.RENTAL_FB_PAGE_ID, hoặc Script Property PAGE_ID_<username> do taoTokenPage() ghi.
- * Chỉ trả về khi đã có token PAGE_TOKEN_<id>; chưa có thì trả "" (tin cho thuê đi page Mai như cũ).
+ * Nhóm Zalo chuyên tin cho thuê: mọi tin từ nhóm này đăng lên page cho thuê.
+ * Danh sách ID nhóm ở Script Property RENTAL_GROUP_IDS (cách nhau dấu phẩy).
  */
-function getRentalPageId_() {
+function isRentalGroup_(groupId) {
+  if (!groupId) return false;
+  const raw = PropertiesService.getScriptProperties().getProperty(CONFIG.RENTAL_GROUP_IDS_PROP) || CONFIG.RENTAL_GROUP_IDS;
+  return raw.split(",").map(s => s.trim()).filter(Boolean).includes(String(groupId).trim());
+}
+
+/**
+ * Tên Script Property chứa token page cho thuê: ưu tiên PAGE_CHO_THUE_TOKEN, sau đó PAGE_TOKEN_<id>.
+ */
+function getRentalTokenProp_() {
   const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(CONFIG.RENTAL_TOKEN_PROP)) return CONFIG.RENTAL_TOKEN_PROP;
   const id = CONFIG.RENTAL_FB_PAGE_ID ||
     props.getProperty("PAGE_ID_" + CONFIG.RENTAL_PAGE_USERNAME.toLowerCase()) || "";
-  return id && props.getProperty("PAGE_TOKEN_" + id) ? id : "";
+  return id && props.getProperty("PAGE_TOKEN_" + id) ? "PAGE_TOKEN_" + id : "";
+}
+
+/**
+ * ID page cho thuê. Trả "" khi chưa có token (tin cho thuê đi page Mai như cũ).
+ * Với PAGE_CHO_THUE_TOKEN: hỏi Facebook /me bằng chính token đó để lấy ID page, lưu vào RENTAL_PAGE_ID.
+ */
+function getRentalPageId_() {
+  const tokenProp = getRentalTokenProp_();
+  if (!tokenProp) return "";
+  if (tokenProp !== CONFIG.RENTAL_TOKEN_PROP) return tokenProp.replace("PAGE_TOKEN_", "");
+  if (CONFIG.RENTAL_FB_PAGE_ID) return CONFIG.RENTAL_FB_PAGE_ID;
+
+  const props = PropertiesService.getScriptProperties();
+  const token = props.getProperty(CONFIG.RENTAL_TOKEN_PROP).trim();
+  const cacheKey = "RENTAL_PAGE_ID";
+  const cachedFor = props.getProperty("RENTAL_PAGE_ID_TOKEN_TAIL");
+  const tail = token.slice(-8);
+  if (props.getProperty(cacheKey) && cachedFor === tail) return props.getProperty(cacheKey);
+
+  // fan_count chỉ có ở Page: token người dùng sẽ báo lỗi ở đây thay vì đăng nhầm lên trang cá nhân
+  const res = UrlFetchApp.fetch(
+    "https://graph.facebook.com/v21.0/me?fields=id,name,fan_count&access_token=" + encodeURIComponent(token),
+    { muteHttpExceptions: true });
+  const body = JSON.parse(res.getContentText() || "{}");
+  if (res.getResponseCode() !== 200 || !body.id) {
+    const msg = (body.error && body.error.message) || ("HTTP " + res.getResponseCode());
+    throw new Error("Token PAGE_CHO_THUE_TOKEN không dùng được (cần token của PAGE, không phải token cá nhân): " + msg);
+  }
+  props.setProperty(cacheKey, body.id);
+  props.setProperty("RENTAL_PAGE_ID_TOKEN_TAIL", tail);
+  console.log(`Page cho thuê: ${body.name} (id ${body.id})`);
+  return body.id;
+}
+
+/**
+ * Chạy tay trong editor để kiểm tra token page cho thuê và ID nhóm Zalo đã khai báo.
+ */
+function kiemTraPageChoThue() {
+  const tokenProp = getRentalTokenProp_();
+  if (!tokenProp) {
+    console.log("Chưa có token page cho thuê (PAGE_CHO_THUE_TOKEN). Tin cho thuê đang đi page Mai.");
+    return;
+  }
+  const pageId = getRentalPageId_();
+  console.log(`Token lấy từ ${tokenProp}, đăng lên page id ${pageId}`);
+  const groups = PropertiesService.getScriptProperties().getProperty(CONFIG.RENTAL_GROUP_IDS_PROP) || CONFIG.RENTAL_GROUP_IDS || "(chưa khai báo)";
+  console.log("Nhóm Zalo cho thuê (RENTAL_GROUP_IDS): " + groups);
 }
 
 /**
  * Gọi Vertex AI soạn bài CHO THUÊ căn hộ cho page cho thuê
  */
-function callGeminiRewriteRental(rawText, knowledgeBase) {
+function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup) {
   const hotline = getSheetConfig_("RENTAL_HOTLINE", CONFIG.RENTAL_HOTLINE);
   const hashtags = getSheetConfig_("RENTAL_HASHTAGS", CONFIG.RENTAL_HASHTAGS);
   const prompt = `Bạn là chuyên viên cho thuê căn hộ chung cư cao cấp khu phía Tây Hà Nội, viết bài cho fanpage "Chung cư cao cấp giá tốt Lumi Hà Nội".
@@ -591,7 +662,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
-- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
@@ -675,7 +746,7 @@ function publishApprovedPostsToFacebook() {
       targetPageLabel = "Fanpage Tân Thời Đại";
     } else if (isRentalPage) {
       targetPageId = getRentalPageId_();
-      targetTokenProp = targetPageId ? "PAGE_TOKEN_" + targetPageId : "PAGE_TOKEN_PAGE_CHO_THUE (chạy taoTokenPage)";
+      targetTokenProp = getRentalTokenProp_() || CONFIG.RENTAL_TOKEN_PROP;
       targetPageLabel = "Fanpage cho thuê Lumi Hà Nội";
     }
 
