@@ -93,13 +93,23 @@ function taoTokenPage() {
  */
 function kiemTraTokenPage() {
   const all = PropertiesService.getScriptProperties().getProperties();
-  const keys = Object.keys(all).filter(k => k === CONFIG.FB_TOKEN_PROP || k.indexOf("PAGE_TOKEN_") === 0);
+  const keys = Object.keys(all).filter(k => k === CONFIG.FB_TOKEN_PROP || k === CONFIG.RENTAL_TOKEN_PROP || k.indexOf("PAGE_TOKEN_") === 0);
   const lines = keys.map(k => {
+    let info = "";
+    try {
+      const d = graphGet_("debug_token", { input_token: all[k], access_token: all[k] }).data || {};
+      const need = ["pages_manage_posts", "pages_read_engagement", "pages_show_list"];
+      const missing = need.filter(x => !(d.scopes || []).includes(x));
+      info = ` | app ${d.application || "?"} | hợp lệ ${d.is_valid}` +
+        (missing.length ? ` | THIẾU QUYỀN: ${missing.join(", ")}` : " | đủ quyền đăng");
+    } catch (e) {
+      info = " | không đọc được quyền: " + e.message;
+    }
     try {
       const me = graphGet_("me", { fields: "id,name", access_token: all[k] });
-      return `- ${k}: ${me.name} (${me.id}) | ${tokenExpiry_(all[k], all[k]).label}`;
+      return `- ${k}: ${me.name} (${me.id}) | ${tokenExpiry_(all[k], all[k]).label}${info}`;
     } catch (e) {
-      return `- ${k}: LỖI ${e.message}`;
+      return `- ${k}: LỖI ${e.message}${info}`;
     }
   });
   Logger.log("Token page đang lưu:\n" + (lines.join("\n") || "(chưa có)"));
