@@ -683,7 +683,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
-${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n" : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
