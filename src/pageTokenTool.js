@@ -55,7 +55,7 @@ function taoTokenPage() {
   // 3. Lấy token từng page và lưu
   const overwrite = String(props.getProperty("GHI_DE_TOKEN") || "").toUpperCase() === "TRUE";
   const pages = graphGet_("me/accounts", {
-    fields: "id,name,access_token,tasks",
+    fields: "id,name,username,access_token,tasks",
     limit: 100,
     access_token: userToken
   }).data || [];
@@ -67,6 +67,7 @@ function taoTokenPage() {
   const lines = [];
   pages.forEach(p => {
     const key = "PAGE_TOKEN_" + p.id;
+    if (p.username) props.setProperty("PAGE_ID_" + String(p.username).toLowerCase(), p.id);
     const canPost = (p.tasks || []).indexOf("CREATE_CONTENT") >= 0;
     if (!canPost) {
       lines.push(`- ${p.name} (${p.id}): BỎ QUA, tài khoản không có quyền tạo nội dung trên page này`);
@@ -78,7 +79,7 @@ function taoTokenPage() {
     }
     props.setProperty(key, p.access_token);
     const exp = tokenExpiry_(p.access_token, userToken);
-    lines.push(`- ${p.name} (${p.id}): ĐÃ LƯU ${key} | ${exp.label}`);
+    lines.push(`- ${p.name} (${p.id}${p.username ? ", " + p.username : ""}): ĐÃ LƯU ${key} | ${exp.label}`);
   });
 
   props.deleteProperty(USER_TOKEN_PROP_);

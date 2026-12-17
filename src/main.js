@@ -16,6 +16,16 @@ const CONFIG = {
   TTD_FB_PAGE_ID: "184671898808849",
   TTD_FB_TOKEN_PROP: "PAGE_TOKEN_184671898808849",
   TTD_TAG: "[TARGET:TTD_FANPAGE]",
+
+  // Cấu hình Fanpage 3: page cho thuê "Chung cư cao cấp giá tốt Lumi Hà Nội".
+  // Mọi tin CHO THUÊ đăng lên page này (tin bán vẫn lên page Mai BĐS).
+  // ID page tự lấy từ Script Properties PAGE_ID_<username> do hàm taoTokenPage() ghi;
+  // điền RENTAL_FB_PAGE_ID nếu muốn cố định. Chưa có token page thì tin cho thuê vẫn lên page Mai như cũ.
+  RENTAL_PAGE_USERNAME: "chungcucaocapgiatotlumihanoi",
+  RENTAL_FB_PAGE_ID: "",
+  RENTAL_TAG: "[TARGET:RENTAL_PAGE]",
+  RENTAL_HOTLINE: "0963.453.610 (em Mai)",
+  RENTAL_HASHTAGS: "#ChoThueChungCu #CanHoChoThue #ChoThueCanHoHaNoi #MaiBDS",
   
   // Model Vertex AI
   VERTEX_MODEL: "gemini-2.5-flash",
@@ -437,8 +447,15 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     sheet.getRange(rowNum, 7).setValue(ids.join(","));
   }
 
+  const rentalPageId = isRentalListing_(text) ? getRentalPageId_() : "";
+
   try {
-    const aiResult = callGeminiRewriteBDS(text, knowledgeBase);
+    const aiResult = rentalPageId
+      ? callGeminiRewriteRental(text, knowledgeBase)
+      : callGeminiRewriteBDS(text, knowledgeBase);
+    if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
+      appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
+    }
     if (aiResult.startsWith("SKIP_NOT_BDS")) {
       sheet.getRange(rowNum, 8).setValue("IGNORED");
       appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS");
@@ -532,6 +549,93 @@ ${rawText}
 }
 
 /**
+ * Tin cho thuê: có dấu hiệu cho thuê (cho thuê, giá thuê, .../tháng) và không có dấu hiệu bán.
+ */
+function isRentalListing_(text) {
+  const t = String(text || "").toLowerCase();
+  const rental = /cho\s*thu[eê]|giá\s*thu[eê]|cần\s*thu[eê]|thu[eê]\s*(dài|ngắn)\s*hạn|\d\s*(tr|triệu|trieu)\s*\/\s*(th|tháng)|\/\s*tháng/u.test(t);
+  if (!rental) return false;
+  const sale = /(^|[^\p{L}])(bán|tỷ|tỉ|ty)([^\p{L}]|$)|chuyển\s*nhượng|sổ\s*đỏ|hđmb|thu\s*về/u.test(t);
+  return !sale;
+}
+
+/**
+ * ID page cho thuê: CONFIG.RENTAL_FB_PAGE_ID, hoặc Script Property PAGE_ID_<username> do taoTokenPage() ghi.
+ * Chỉ trả về khi đã có token PAGE_TOKEN_<id>; chưa có thì trả "" (tin cho thuê đi page Mai như cũ).
+ */
+function getRentalPageId_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = CONFIG.RENTAL_FB_PAGE_ID ||
+    props.getProperty("PAGE_ID_" + CONFIG.RENTAL_PAGE_USERNAME.toLowerCase()) || "";
+  return id && props.getProperty("PAGE_TOKEN_" + id) ? id : "";
+}
+
+/**
+ * Gọi Vertex AI soạn bài CHO THUÊ căn hộ cho page cho thuê
+ */
+function callGeminiRewriteRental(rawText, knowledgeBase) {
+  const hotline = getSheetConfig_("RENTAL_HOTLINE", CONFIG.RENTAL_HOTLINE);
+  const hashtags = getSheetConfig_("RENTAL_HASHTAGS", CONFIG.RENTAL_HASHTAGS);
+  const prompt = `Bạn là chuyên viên cho thuê căn hộ chung cư cao cấp khu phía Tây Hà Nội, viết bài cho fanpage "Chung cư cao cấp giá tốt Lumi Hà Nội".
+
+NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
+1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
+2. TUYỆT ĐỐI KHÔNG bịa số tầng, hướng, diện tích, giá, thời hạn thuê, tiền cọc, phí dịch vụ nếu tin gốc không nêu.
+3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng.
+
+QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
+- KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: không dùng *, **, _, ~ hay gạch đầu dòng (-).
+- Không dùng các ký tự @, \\, |, [ ], { } trong bài (được dùng dấu / trong 1PN/2PN, triệu/tháng, 24/7).
+- Mở đầu mỗi dòng nội dung bằng 1 icon rõ ràng.
+- Toàn bộ bài (tính cả tiêu đề, liên hệ, hashtag) TỐI ĐA 85 TỪ.
+- XÓA SẠCH tên và SĐT của môi giới gốc.
+
+NHIỆM VỤ:
+- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu đúng là tin cho thuê, trình bày theo bố cục:
+
+🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
+
+🏢 Dự án & Vị trí: [tên dự án/tòa, vị trí nếu khớp cơ sở kiến thức]
+📐 Căn hộ: [loại căn, diện tích, view, ban công nếu có]
+🛋️ Nội thất: [đúng như tin gốc]
+💰 Giá thuê: [đúng mức giá trong tin gốc, kèm đơn vị theo tháng]
+📄 Điều kiện: [thời hạn, cọc, ngày vào ở nếu tin gốc có; không có thì bỏ dòng này]
+
+📞 Liên hệ xem nhà: ${hotline}
+${hashtags}
+
+Chỉ xuất nội dung bài đăng hoàn chỉnh, không viết lời dẫn hay giải thích.
+
+[CƠ SỞ KIẾN THỨC DỰ ÁN]
+${knowledgeBase}
+
+[TIN NHẮN GỐC TỪ ZALO]
+"""
+${rawText}
+"""`;
+
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+  let textResult = "";
+  if (typeof response === "string") {
+    textResult = response;
+  } else if (response && response.text) {
+    textResult = response.text;
+  } else if (response && response.candidates && response.candidates[0]) {
+    textResult = response.candidates[0].content.parts[0].text;
+  } else {
+    throw new Error("Định dạng trả về từ callVertexAIGemini_ không xác định");
+  }
+
+  return textResult
+    .replace(/\*+/g, "")
+    .replace(/[@\\|~`]/g, "")
+    .replace(/^\s*[-•]\s*/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
  * 3. ĐĂNG CÁC BÀI ĐÃ DUYỆT LÊN ĐÚNG FANPAGE & GỬI EMAIL THÔNG BÁO
  */
 function publishApprovedPostsToFacebook() {
@@ -561,9 +665,19 @@ function publishApprovedPostsToFacebook() {
 
     // Xác định Fanpage đích dựa trên thẻ trong cột Note
     const isTtdPage = noteRaw.includes(CONFIG.TTD_TAG);
-    const targetPageId = isTtdPage ? CONFIG.TTD_FB_PAGE_ID : CONFIG.FB_PAGE_ID;
-    const targetTokenProp = isTtdPage ? CONFIG.TTD_FB_TOKEN_PROP : CONFIG.FB_TOKEN_PROP;
-    const targetPageLabel = isTtdPage ? "Fanpage Tân Thời Đại" : "Fanpage Vinhomes Smart City - Mai BĐS";
+    const isRentalPage = !isTtdPage && noteRaw.includes(CONFIG.RENTAL_TAG);
+    let targetPageId = CONFIG.FB_PAGE_ID;
+    let targetTokenProp = CONFIG.FB_TOKEN_PROP;
+    let targetPageLabel = "Fanpage Vinhomes Smart City - Mai BĐS";
+    if (isTtdPage) {
+      targetPageId = CONFIG.TTD_FB_PAGE_ID;
+      targetTokenProp = CONFIG.TTD_FB_TOKEN_PROP;
+      targetPageLabel = "Fanpage Tân Thời Đại";
+    } else if (isRentalPage) {
+      targetPageId = getRentalPageId_();
+      targetTokenProp = targetPageId ? "PAGE_TOKEN_" + targetPageId : "PAGE_TOKEN_PAGE_CHO_THUE (chạy taoTokenPage)";
+      targetPageLabel = "Fanpage cho thuê Lumi Hà Nội";
+    }
 
     try {
       const pageAccessToken = getScriptProp_(targetTokenProp);
