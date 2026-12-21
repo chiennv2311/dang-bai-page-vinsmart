@@ -1130,19 +1130,27 @@ function testPermissions() {
     " | Kho ảnh mẫu: " + fallbackFolder.getName()
   );
 
-  // Page phụ đăng tin bán: có token chưa, token còn dùng được không (không in token ra log)
+  // Page phụ đăng tin bán: có token chưa, và có đúng là token CỦA PAGE đó không.
+  // (Token người dùng đọc được tên page nhưng không đăng được bài: Facebook báo lỗi #200.)
   getSaleExtraPageIds_().forEach(id => {
     const tok = getPageTokenOrEmpty_("TOKEN_PAGE_" + id);
     if (!tok) {
       Logger.log("Page phụ " + id + ": CHƯA có Script Property TOKEN_PAGE_" + id);
       return;
     }
-    const res = UrlFetchApp.fetch("https://graph.facebook.com/v21.0/" + id + "?fields=name", {
+    const res = UrlFetchApp.fetch("https://graph.facebook.com/v21.0/me?fields=id,name", {
       headers: { Authorization: "Bearer " + tok },
       muteHttpExceptions: true
     });
     const j = JSON.parse(res.getContentText());
-    Logger.log("Page phụ " + id + ": " + (j.error ? "LỖI token: " + j.error.message : "OK, tên page = " + j.name));
+    if (j.error) {
+      Logger.log("Page phụ " + id + ": LỖI token: " + j.error.message);
+    } else if (String(j.id) !== String(id)) {
+      Logger.log("Page phụ " + id + ": SAI LOẠI TOKEN, đây là token của \"" + j.name +
+        "\" (không phải token page). Chạy taoTokenPage() để lấy token đúng.");
+    } else {
+      Logger.log("Page phụ " + id + ": OK, token đúng page \"" + j.name + "\"");
+    }
   });
 }
 
