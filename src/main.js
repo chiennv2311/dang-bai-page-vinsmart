@@ -18,6 +18,10 @@ const CONFIG = {
   MAX_PUBLISH_RETRIES: 2,
   MAI_PAGE_ID: "153864567804865",
   MAI_TOKEN_PROP: "TOKEN_PAGE_MAI",
+  // Tin BÁN (không phải tin cho thuê) đăng đồng thời lên các page phụ này, ngoài page Mai BĐS.
+  // Nhiều page cách nhau dấu phẩy. Token mỗi page ở Script Property TOKEN_PAGE_<id>.
+  // Sheet "CONFIG" khoá SALE_EXTRA_PAGE_IDS ghi đè được ("NONE" = tắt). Tên hiển thị: khoá LABEL_PAGE_<id>.
+  SALE_EXTRA_PAGE_IDS: "1046688345188157",
   LUMI_PAGE_ID: "987983447742669",
   LUMI_TOKEN_PROP: "TOKEN_PAGE_LUMI",
   // Tên biến cũ: chỉ đọc tạm khi chưa có tên mới; taoTokenPage() tự xoá sau khi lưu tên mới.
@@ -687,85 +691,152 @@ function publishApprovedPostsToFacebook() {
 
     if (!draftText && fileIds.length === 0) continue;
 
-    // Fanpage đích: tin cho thuê (thẻ trong Note hoặc từ nhóm cho thuê) lên Lumi, còn lại lên Mai BĐS
+    // Fanpage đích: tin cho thuê lên Lumi. Tin bán lên Mai BĐS VÀ các page phụ (SALE_EXTRA_PAGE_IDS)
+    // trong cùng một lượt chạy.
     if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
     const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
-    const targetPageId = isRentalPage ? CONFIG.LUMI_PAGE_ID : CONFIG.MAI_PAGE_ID;
-    const targetTokenProp = isRentalPage ? CONFIG.LUMI_TOKEN_PROP : CONFIG.MAI_TOKEN_PROP;
-    const targetPageLabel = isRentalPage ? "Fanpage cho thuê Lumi Hà Nội" : "Fanpage Vinhomes Smart City - Mai BĐS";
+    const targets = isRentalPage
+      ? [{ pageId: CONFIG.LUMI_PAGE_ID, tokenProp: CONFIG.LUMI_TOKEN_PROP, label: "Fanpage cho thuê Lumi Hà Nội" }]
+      : getSaleTargets_();
 
-    // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note); thẻ page đích luôn giữ lại
+    // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note)
     const retryMatch = noteRaw.match(/\[RETRY:(\d+)\]/);
     const prevRetries = retryMatch ? parseInt(retryMatch[1], 10) : 0;
-    const keptTags = noteRaw.includes(CONFIG.RENTAL_TAG) ? CONFIG.RENTAL_TAG : "";
+    const rentalTag = noteRaw.includes(CONFIG.RENTAL_TAG) ? CONFIG.RENTAL_TAG : "";
 
-    try {
-      const pageAccessToken = getPageToken_(targetTokenProp);
-      let postId = "";
-
-      if (fileIds.length === 0) {
-        postId = postTextToPage(targetPageId, draftText, pageAccessToken);
-      } else {
-        // Tin có video (sales gửi kèm): đăng thành bài video kèm nội dung. Facebook không cho
-        // trộn video và ảnh trong 1 bài, nên khi có video thì ảnh đi kèm không đăng.
-        const videoId = findFirstVideoId_(fileIds);
-        if (videoId) {
-          postId = postVideoToPage(targetPageId, draftText, videoId, pageAccessToken);
-        } else {
-          postId = postPhotosToPage(targetPageId, draftText, fileIds, pageAccessToken);
-        }
+    // Page nào đã đăng xong ở lượt trước (thẻ [PAGE_OK:<pageId>=<postId>]) thì lượt thử lại bỏ qua,
+    // chỉ đăng page còn thiếu: không bao giờ đăng trùng lên page đã đăng được.
+    const doneMap = parsePageOk_(noteRaw);
+    const posted = [];  // { label, postId }
+    const failed = [];  // { label, message }
+    targets.forEach(t => {
+      if (doneMap[t.pageId]) {
+        posted.push({ label: t.label, postId: doneMap[t.pageId] });
+        return;
       }
+      try {
+        const postId = publishToPage_(t, draftText, fileIds);
+        doneMap[t.pageId] = postId;
+        posted.push({ label: t.label, postId: postId });
+      } catch (pageErr) {
+        failed.push({ label: t.label, message: pageErr.message });
+      }
+    });
 
-      const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
+    // Thẻ phải giữ lại khi chưa xong hết: thẻ page cho thuê + các page đã đăng được
+    const okTags = Object.keys(doneMap).map(id => `[PAGE_OK:${id}=${doneMap[id]}]`).join(" ");
+    const keptTags = [rentalTag, okTags].filter(Boolean).join(" ");
+    const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
+
+    if (failed.length === 0) {
       sheet.getRange(rowNum, 8).setValue("POSTED");
-      sheet.getRange(rowNum, 11).setValue(postId);
-      
+      sheet.getRange(rowNum, 11).setValue(posted.map(p => p.postId).join(","));
+
       const latencySec = Math.round((Date.now() - new Date(values[i][0]).getTime()) / 1000);
       const retryNote = prevRetries > 0 ? ` (được ở lần thử thứ ${prevRetries + 1})` : "";
-      const postNote = `Đăng thành công lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)`;
-      const baseNote = prevRetries > 0 ? keptTags : noteRaw;
+      const pagesNote = posted.length > 1 ? ` lên ${posted.length} page` : "";
+      const postNote = `Đăng thành công${pagesNote} lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)`;
+      const baseNote = prevRetries > 0 ? rentalTag : stripPageOk_(noteRaw);
       sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
       sendPublishNotificationEmail_({
         success: true,
-        pageLabel: targetPageLabel,
+        pageLabel: posted.map(p => p.label).join(" + "),
+        posts: posted,
+        postId: posted[0].postId,
         rowNum: rowNum,
-        postId: postId,
         imageCount: fileIds.length,
         content: draftText || "(Bài đăng chỉ có hình ảnh)",
         timeStr: timeStr
       });
-
-    } catch (fbErr) {
-      const timeStr = Utilities.formatDate(new Date(), "GMT+7", "HH:mm dd/MM/yyyy");
+    } else {
+      const errText = failed.map(f => `${f.label}: ${f.message}`).join(" ; ");
       sheet.getRange(rowNum, 8).setValue("ERROR");
 
-      // Còn lượt thử: giữ tích Approve để lượt chạy sau (1 phút) tự đăng lại, chưa gửi email
+      // Còn lượt thử: giữ tích Approve để lượt chạy sau (1 phút) tự đăng lại page còn thiếu, chưa gửi email
       if (prevRetries < CONFIG.MAX_PUBLISH_RETRIES) {
         const n = prevRetries + 1;
-        const retryNote = `[RETRY:${n}] Lỗi đăng FB lần ${n}: ${fbErr.message} | Tự thử lại sau 1 phút`;
+        const retryNote = `[RETRY:${n}] Lỗi đăng FB lần ${n}: ${errText} | Tự thử lại sau 1 phút`;
         sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${retryNote}` : retryNote);
         continue;
       }
 
-      // Hết lượt: bỏ tích Approve, báo email. Tích lại Approve thì được thử lại từ đầu.
+      // Hết lượt: bỏ tích Approve, báo email. Tích lại Approve thì chỉ đăng nốt page còn thiếu.
       sheet.getRange(rowNum, 10).setValue(false);
-      // Giữ lại thẻ page đích ([TARGET:...]) để lần tích lại Approve vẫn đăng đúng page
-      const errNote = `Lỗi đăng FB (đã thử ${prevRetries + 1} lần): ${fbErr.message} | Tích lại Approve để đăng lại`;
+      const errNote = `Lỗi đăng FB (đã thử ${prevRetries + 1} lần): ${errText} | Tích lại Approve để đăng lại`;
       sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
       sendPublishNotificationEmail_({
         success: false,
-        pageLabel: targetPageLabel,
+        pageLabel: failed.map(f => f.label).join(" + "),
+        okLabels: posted.map(p => p.label).join(" + "),
         rowNum: rowNum,
-        errorMessage: fbErr.message,
+        errorMessage: errText,
         imageCount: fileIds.length,
         content: draftText || "(Bài đăng chỉ có hình ảnh)",
         timeStr: timeStr
       });
     }
   }
+}
+
+/**
+ * Các page đăng tin BÁN: Mai BĐS (bắt buộc) + page phụ trong SALE_EXTRA_PAGE_IDS.
+ * Thêm page mới = thêm Script Property TOKEN_PAGE_<id> và ghi id vào CONFIG, không sửa code.
+ */
+function getSaleTargets_() {
+  const targets = [{
+    pageId: CONFIG.MAI_PAGE_ID,
+    tokenProp: CONFIG.MAI_TOKEN_PROP,
+    label: "Fanpage Vinhomes Smart City - Mai BĐS"
+  }];
+  getSaleExtraPageIds_().forEach(id => targets.push({
+    pageId: id,
+    tokenProp: "TOKEN_PAGE_" + id,
+    label: String(getSheetConfig_("LABEL_PAGE_" + id, "Page " + id))
+  }));
+  return targets;
+}
+
+function getSaleExtraPageIds_() {
+  const raw = String(getSheetConfig_("SALE_EXTRA_PAGE_IDS", CONFIG.SALE_EXTRA_PAGE_IDS) || "").trim();
+  if (!raw || raw.toUpperCase() === "NONE") return [];
+  const seen = {};
+  return raw.split(",").map(x => x.trim()).filter(id => {
+    if (!/^\d+$/.test(id) || id === CONFIG.MAI_PAGE_ID || id === CONFIG.LUMI_PAGE_ID || seen[id]) return false;
+    seen[id] = true;
+    return true;
+  });
+}
+
+/**
+ * Đăng 1 bài (text / video / ảnh) lên 1 page. Lỗi thì ném ngoại lệ, người gọi quyết định thử lại.
+ */
+function publishToPage_(target, draftText, fileIds) {
+  const pageAccessToken = getPageToken_(target.tokenProp);
+  if (fileIds.length === 0) {
+    return postTextToPage(target.pageId, draftText, pageAccessToken);
+  }
+  // Tin có video (sales gửi kèm): đăng thành bài video kèm nội dung. Facebook không cho
+  // trộn video và ảnh trong 1 bài, nên khi có video thì ảnh đi kèm không đăng.
+  const videoId = findFirstVideoId_(fileIds);
+  if (videoId) {
+    return postVideoToPage(target.pageId, draftText, videoId, pageAccessToken);
+  }
+  return postPhotosToPage(target.pageId, draftText, fileIds, pageAccessToken);
+}
+
+function parsePageOk_(note) {
+  const map = {};
+  const re = /\[PAGE_OK:(\d+)=([^\]]*)\]/g;
+  let m;
+  while ((m = re.exec(String(note || ""))) !== null) map[m[1]] = m[2];
+  return map;
+}
+
+function stripPageOk_(note) {
+  return String(note || "").replace(/\[PAGE_OK:[^\]]*\]\s*/g, "").trim();
 }
 
 /**
@@ -805,7 +876,9 @@ function sendPublishNotificationEmail_(info) {
     let body = "";
 
     if (info.success) {
-      const postUrl = `https://www.facebook.com/${info.postId}`;
+      const postUrl = info.posts && info.posts.length > 1
+        ? info.posts.map(p => `\n   - ${p.label}: https://www.facebook.com/${p.postId}`).join("")
+        : `https://www.facebook.com/${info.postId}`;
       subject = `[Thành công] Đã đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
       body = `Hệ thống tự động đã đăng bài thành công lên ${info.pageLabel}.\n\n` +
              `• Thời gian: ${info.timeStr}\n` +
@@ -821,6 +894,7 @@ function sendPublishNotificationEmail_(info) {
              `• Thời gian: ${info.timeStr}\n` +
              `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
              `• Chi tiết lỗi: ${info.errorMessage}\n` +
+             (info.okLabels ? `• Đã đăng được (không đăng lại): ${info.okLabels}\n` : "") +
              `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
              `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
              `${info.content}`;
@@ -1026,6 +1100,21 @@ function testPermissions() {
     " | Folder Zalo: " + folder.getName() +
     " | Kho ảnh mẫu: " + fallbackFolder.getName()
   );
+
+  // Page phụ đăng tin bán: có token chưa, token còn dùng được không (không in token ra log)
+  getSaleExtraPageIds_().forEach(id => {
+    const tok = getPageTokenOrEmpty_("TOKEN_PAGE_" + id);
+    if (!tok) {
+      Logger.log("Page phụ " + id + ": CHƯA có Script Property TOKEN_PAGE_" + id);
+      return;
+    }
+    const res = UrlFetchApp.fetch("https://graph.facebook.com/v21.0/" + id + "?fields=name", {
+      headers: { Authorization: "Bearer " + tok },
+      muteHttpExceptions: true
+    });
+    const j = JSON.parse(res.getContentText());
+    Logger.log("Page phụ " + id + ": " + (j.error ? "LỖI token: " + j.error.message : "OK, tên page = " + j.name));
+  });
 }
 
 /**

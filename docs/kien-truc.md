@@ -78,6 +78,15 @@ Thêm một nhóm mới: đợi nhóm có người nhắn, mở `NGUON`, chọn 
 
 `message_id` là khoá chống trùng. Không có `message_id` thì L2 tự sinh hash từ `group_id + sender_id + text`.
 
+## Đăng nhiều page (L5)
+
+Tin BÁN (AI soạn xong, không bị loại, không phải tin cho thuê) đăng lên page Mai BĐS **và** các page phụ trong cùng một lượt chạy. Tin cho thuê chỉ lên page Lumi.
+
+- Page phụ: `SALE_EXTRA_PAGE_IDS` (CONFIG, cách nhau dấu phẩy, `NONE` = tắt). Token mỗi page ở Script Property `TOKEN_PAGE_<id>`.
+- Thêm page mới: thêm Script Property + ghi id vào CONFIG, không sửa code.
+- Mỗi page đăng độc lập: page này lỗi không chặn page kia. Page nào đã đăng được ghi vào cột Note dạng `[PAGE_OK:<id>=<postId>]`, nên tự thử lại hoặc tích lại Approve chỉ đăng page còn thiếu, không đăng trùng.
+- Các lần gọi Facebook chạy lần lượt trong cùng một lượt, không phải song song thật.
+
 ## Nguyên tắc tái sử dụng
 
 Tách cấu hình khỏi code. Mọi thứ thay đổi theo dự án nằm ở sheet, không nằm trong `.gs`:
