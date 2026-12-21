@@ -48,6 +48,20 @@ function getSourceSheet_(create) {
 }
 
 /**
+ * Dòng trống đầu tiên theo cột A (Source_ID). KHÔNG dùng getLastRow(): cột Bật có ô tích kéo
+ * xuống dòng 1000 nên getLastRow() luôn ~1000 và nguồn mới sẽ bị ghi tận đáy sheet, không ai thấy.
+ */
+function nextSourceRow_(sh) {
+  const last = sh.getLastRow();
+  if (last < 2) return 2;
+  const ids = sh.getRange(2, 1, last - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (!String(ids[i][0] || "").trim()) return i + 2;
+  }
+  return last + 1;
+}
+
+/**
  * Bản đồ nguồn { khoá: { on, type } } đọc từ sheet, cache SOURCE_CACHE_SEC giây.
  * Trả null nếu chưa có sheet NGUON (chưa khởi tạo) để cổng chạy chế độ cũ, không chặn nhầm.
  */
@@ -86,7 +100,7 @@ function registerSource_(key, data) {
     const map = loadSourceMap_(true); // đọc lại trong khoá để không thêm trùng
     if (!map || map[key]) return;
     const sh = getSourceSheet_(false);
-    const row = sh.getLastRow() + 1;
+    const row = nextSourceRow_(sh);
     const name = String(data.sourceName || "").trim();
     const isDm = key.indexOf("DM:") === 0;
     sh.getRange(row, 1, 1, SOURCE_HEADERS.length).setValues([[
@@ -178,14 +192,50 @@ function khoiTaoNguon() {
     ]);
   });
 
-  if (rows.length) {
-    const start = sh.getLastRow() + 1;
-    sh.getRange(start, 1, rows.length, SOURCE_HEADERS.length).setValues(rows);
-    sh.getRange(start, 3, rows.length, 1).setDataValidation(
+  rows.forEach(r => {
+    const row = nextSourceRow_(sh);
+    sh.getRange(row, 1, 1, SOURCE_HEADERS.length).setValues([r]);
+    sh.getRange(row, 3).setDataValidation(
       SpreadsheetApp.newDataValidation().requireValueInList(["BAN", "THUE"], true).setAllowInvalid(false).build()
     );
-    sh.getRange(start, 4, rows.length, 1).insertCheckboxes();
-  }
+    sh.getRange(row, 4).insertCheckboxes();
+  });
   CacheService.getScriptCache().remove(SOURCE_CACHE_KEY);
   Logger.log("Đã nạp " + rows.length + " nguồn mới vào sheet NGUON. Mở sheet, điền cột Tên nguồn và kiểm tra cột Bật.");
+}
+
+/**
+ * CHẠY TAY 1 LẦN nếu sheet NGUON có nguồn bị ghi tận dòng 1001+ (lỗi bản đầu): gom hết dòng có
+ * Source_ID lên sát đầu sheet, giữ nguyên thứ tự và trạng thái Bật. Chạy lại không hại gì.
+ */
+function donDepNguon() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("Đang bận, chạy lại sau ít phút.");
+  try {
+    const sh = getSourceSheet_(false);
+    if (!sh) throw new Error("Chưa có sheet NGUON.");
+    const last = sh.getLastRow();
+    if (last < 2) return;
+
+    const all = sh.getRange(2, 1, last - 1, SOURCE_HEADERS.length).getValues();
+    const keep = all.filter(r => String(r[0] || "").trim());
+    const span = last - 1;
+
+    sh.getRange(2, 1, span, SOURCE_HEADERS.length).clearContent();
+    if (keep.length) {
+      sh.getRange(2, 1, keep.length, SOURCE_HEADERS.length).setValues(keep);
+    }
+    sh.getRange(2, 3, span, 1).setDataValidation(
+      SpreadsheetApp.newDataValidation().requireValueInList(["BAN", "THUE"], true).setAllowInvalid(false).build()
+    );
+    sh.getRange(2, 4, span, 1).insertCheckboxes();
+    // insertCheckboxes giữ TRUE/FALSE đã có; dựng lại cột Bật cho các dòng giữ lại cho chắc
+    if (keep.length) {
+      sh.getRange(2, 4, keep.length, 1).setValues(keep.map(r => [r[3] === true || String(r[3]).toUpperCase() === "TRUE"]));
+    }
+    CacheService.getScriptCache().remove(SOURCE_CACHE_KEY);
+    Logger.log("Đã gom " + keep.length + " nguồn lên đầu sheet NGUON.");
+  } finally {
+    lock.releaseLock();
+  }
 }
