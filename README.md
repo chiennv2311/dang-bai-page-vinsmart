@@ -59,6 +59,18 @@ Vào **Settings → Secrets and variables → Actions → New repository secret*
 |---|---|
 | `CLASPRC_JSON` | Toàn bộ nội dung file `~/.clasprc.json` (Windows: `%USERPROFILE%\.clasprc.json`) |
 | `CLASP_JSON` | Toàn bộ nội dung file `.clasp.json` vừa tạo |
+Thêm secret thứ ba để webhook tự chạy code mới sau mỗi lần đẩy:
+
+| Secret | Nội dung |
+|---|---|
+| `GAS_DEPLOYMENT_ID` | ID bản triển khai **Ứng dụng web** đang dùng (không phải bản "Kiểm thử"/HEAD) |
+
+Lấy ID: trong editor Apps Script bấm **Triển khai → Quản lý bản triển khai**, chọn bản "Ứng dụng web", copy **ID bản triển khai**.
+Cũng chính là đoạn dài nằm giữa `/macros/s/` và `/exec` trong địa chỉ webhook.
+
+Vì sao cần: `clasp push` chỉ cập nhật bản nháp trong editor. Webhook `doPost` chạy một phiên bản cố định của bản triển khai,
+nên không có bước này code mới vẫn không chạy ở webhook (chỉ trigger và hàm chạy tay trong editor dùng code mới).
+Mỗi lần đẩy tạo thêm một phiên bản; Apps Script giới hạn 200 phiên bản mỗi project, gần đầy thì xoá bớt bản cũ.
 
 Lấy nội dung `~/.clasprc.json`:
 
@@ -68,7 +80,7 @@ cat ~/.clasprc.json
 
 ## Quy trình làm việc hằng ngày
 
-- **Sửa code ở máy** → commit → push vào `main` → workflow `push-to-gas` tự đẩy lên Apps Script.
+- **Sửa code ở máy** → commit → push vào `main` → workflow `push-to-gas` tự đẩy lên Apps Script **và cập nhật bản triển khai webhook** (cần secret `GAS_DEPLOYMENT_ID`).
 - **Sửa nhanh trong editor GAS** → chạy tay workflow `pull-from-gas` (tab Actions) → nó mở PR mang thay đổi về repo.
 - Mỗi sáng thứ Hai `pull-from-gas` tự chạy một lần để phát hiện lệch code âm thầm.
 

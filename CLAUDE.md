@@ -37,5 +37,6 @@ Trả lời được ba câu trước khi viết code:
 
 ## Triển khai
 
-Git là bản gốc. Push vào `main` → workflow `push-to-gas` tự đẩy lên Apps Script.
+Git là bản gốc. Push vào `main` → workflow `push-to-gas` tự đẩy lên Apps Script và cập nhật bản triển khai webhook
+(secret `GAS_DEPLOYMENT_ID`). Workflow xanh nhưng có cảnh báo thiếu secret nghĩa là webhook vẫn chạy code cũ.
 Không hướng dẫn người dùng copy-paste code vào editor GAS như quy trình thường xuyên.

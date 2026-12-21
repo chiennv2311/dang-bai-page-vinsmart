@@ -1,4 +1,5 @@
-# Git -> Apps Script. Mỗi commit vào main sẽ đẩy code lên project GAS.
+# Git -> Apps Script. Mỗi commit vào main sẽ đẩy code lên project GAS, rồi cập nhật bản triển khai
+# ứng dụng web (webhook) lên đúng phiên bản đó. Không có bước sau thì webhook vẫn chạy code cũ.
 name: Đẩy code lên Apps Script
 
 on:
@@ -62,6 +63,18 @@ jobs:
 
       - name: Push lên Apps Script
         run: clasp push --force
+
+      # Webhook (ứng dụng web) chạy một PHIÊN BẢN cố định của bản triển khai, không chạy code mới đẩy lên.
+      # Bước này tạo phiên bản mới và gắn vào đúng bản triển khai cũ nên địa chỉ /exec không đổi.
+      - name: Cập nhật bản triển khai ứng dụng web
+        env:
+          GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
+        run: |
+          if [ -z "$GAS_DEPLOYMENT_ID" ]; then
+            echo "::warning::Chưa có secret GAS_DEPLOYMENT_ID. Code đã lên Apps Script nhưng webhook vẫn chạy phiên bản cũ. Xem README."
+            exit 0
+          fi
+          clasp update-deployment "$GAS_DEPLOYMENT_ID" -d "CI ${GITHUB_SHA::7}"
 
       - name: Tạo version
         if: inputs.tao_version
