@@ -1,0 +1,59 @@
+# Cầu nối Zalo → Apps Script (L1)
+
+Chạy trên VM `zalo-bridge` (Google Cloud, `us-central1-c`) bằng pm2, đi qua Cloudflare WARP (SOCKS5 `127.0.0.1:40000`).
+
+**Vai trò:** nghe mọi nhóm, Cộng đồng và tin nhắn riêng, chuyển hết về Apps Script. Không lọc ở đây.
+Nguồn nào được dùng do sheet `NGUON` quyết định (`src/20_SourceGate.js`). Thêm nhóm mới không cần sửa file này.
+
+## Bí mật không nằm trong repo
+
+File `secrets.json` (cạnh `index.js` trên VM, quyền 600) chứa URL Apps Script và secret. Repo public nên file này và `session.json` đã nằm trong `.gitignore`.
+
+```json
+{ "gasUrl": "https://script.google.com/macros/s/.../exec", "secret": "..." }
+```
+
+## Triển khai (làm SAU khi Apps Script mới đã chạy và `khoiTaoNguon()` đã chạy)
+
+Thứ tự bắt buộc: Apps Script trước, cầu nối sau. Làm ngược thì tin chưa duyệt lọt qua.
+
+Trên VM, trong `~/zalo-gas-bridge`:
+
+```bash
+cd ~/zalo-gas-bridge && cp index.js index.js.bak-truoc-doi-cong
+```
+
+Tạo `secrets.json` từ file cũ, không in giá trị ra màn hình:
+
+```bash
+GAS=$(grep -oP 'GAS_WEBHOOK_URL = "\K[^"]+' index.js); SEC=$(grep -oP 'SECRET_TOKEN = "\K[^"]+' index.js); printf '{"gasUrl":"%s","secret":"%s"}' "$GAS" "$SEC" > secrets.json && chmod 600 secrets.json && wc -c secrets.json
+```
+
+Tải bản mới (repo public):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/chiennv2311/dang-bai-page-vinsmart/main/bridge/index.js -o index.js && node --check index.js && echo CU_PHAP_OK
+```
+
+Khởi động lại và xem log:
+
+```bash
+pm2 restart zalo-bridge && sleep 15 && pm2 logs zalo-bridge --lines 12 --nostream | cut -c1-160
+```
+
+Phải thấy "Đăng nhập thành công! Đang lắng nghe mọi nhóm...".
+
+## Quay lại bản cũ
+
+```bash
+cd ~/zalo-gas-bridge && cp index.js.bak-truoc-doi-cong index.js && pm2 restart zalo-bridge
+```
+
+## Hành vi
+
+- Nhóm / Cộng đồng: khoá nguồn là ID luồng chat. Tin nhắn riêng: `DM:<ID người gửi>` (duyệt từng người).
+- Apps Script trả `ignored` (nguồn chưa duyệt hoặc đang tắt) thì cầu nối im lặng nguồn đó 10 phút, không ghi nội dung tin vào log.
+- Gửi lỗi mạng thì tự thử lại tối đa 3 lần.
+- Tên nhóm lấy một lần cho mỗi nhóm để người duyệt dễ nhận ra (tắt bằng `RESOLVE_NAMES = false`).
+
+`package.json` và `node_modules` giữ nguyên bản đang có trên VM (cần `zca-js`, `socks-proxy-agent`, `node-fetch`).

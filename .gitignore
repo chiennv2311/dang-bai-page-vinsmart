@@ -25,3 +25,9 @@ tmp/
 build/
 dist/
 *.log
+
+# === Cầu nối Zalo: bí mật và phiên đăng nhập, không commit ===
+bridge/secrets.json
+bridge/session.json
+bridge/session.json.*
+bridge/qr.png
