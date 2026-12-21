@@ -884,23 +884,33 @@ function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
   const maxPhotos = Number(getSheetConfig_("MAX_PHOTOS_PER_POST", CONFIG.MAX_PHOTOS_PER_POST));
   const ids = driveFileIds.slice(0, maxPhotos);
   const attachedMedia = [];
+  const skipped = []; // ảnh lỗi bị bỏ qua, để ghi log
   ids.forEach((fileId, idx) => {
     if (idx > 0) Utilities.sleep(1000);
-    const res = UrlFetchApp.fetch(uploadUrl, {
-      method: "post",
-      payload: {
-        source: DriveApp.getFileById(fileId).getBlob(),
-        published: "false",
-        access_token: pageAccessToken
-      },
-      muteHttpExceptions: true
-    });
-    const uploadJson = JSON.parse(res.getContentText());
-    if (uploadJson.error) {
-      throw new Error(`Lỗi upload ảnh (${fileId}): ${uploadJson.error.message}`);
+    try {
+      const res = UrlFetchApp.fetch(uploadUrl, {
+        method: "post",
+        payload: {
+          source: toFacebookImageBlob_(fileId),
+          published: "false",
+          access_token: pageAccessToken
+        },
+        muteHttpExceptions: true
+      });
+      const uploadJson = JSON.parse(res.getContentText());
+      if (uploadJson.error) throw new Error(uploadJson.error.message);
+      attachedMedia.push({ media_fbid: uploadJson.id });
+    } catch (e) {
+      // 1 ảnh hỏng không được làm hỏng cả bài: bỏ ảnh đó, đăng các ảnh còn lại
+      skipped.push(`${fileId}: ${e.message}`);
+      Logger.log(`Bỏ qua ảnh lỗi (${fileId}): ${e.message}`);
     }
-    attachedMedia.push({ media_fbid: uploadJson.id });
   });
+
+  // Không ảnh nào lên được thì báo lỗi (để cơ chế thử lại/email xử lý), không đăng bài trống
+  if (attachedMedia.length === 0) {
+    throw new Error(`Lỗi upload ảnh, không ảnh nào lên được. ${skipped.join(" | ")}`);
+  }
 
   const feedUrl = `https://graph.facebook.com/v21.0/${pageId}/feed`;
   const payload = {
@@ -920,6 +930,29 @@ function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
   const feedJson = JSON.parse(feedRes.getContentText());
   if (feedJson.error) throw new Error(feedJson.error.message);
   return feedJson.id;
+}
+
+/**
+ * Chuẩn hoá file Drive thành blob ảnh Facebook nhận được (JPG/PNG/GIF/BMP/TIFF).
+ * Facebook trả "Invalid parameter" khi ảnh là WebP/HEIC hoặc blob thiếu đuôi/loại tệp đúng,
+ * nên: ảnh định dạng lạ → đổi sang PNG; luôn đặt tên có đuôi khớp loại tệp.
+ */
+function toFacebookImageBlob_(fileId) {
+  const file = DriveApp.getFileById(fileId);
+  let blob = file.getBlob();
+  let mime = String(blob.getContentType() || "").toLowerCase();
+  const okMimes = { "image/jpeg": "jpg", "image/jpg": "jpg", "image/png": "png", "image/gif": "gif", "image/bmp": "bmp", "image/tiff": "tiff" };
+
+  if (!okMimes[mime]) {
+    // WebP, HEIC, octet-stream... : thử đổi sang PNG; không đổi được thì ném lỗi rõ ràng
+    try {
+      blob = blob.getAs("image/png");
+      mime = "image/png";
+    } catch (e) {
+      throw new Error(`định dạng ảnh không hỗ trợ (${mime || "không rõ"})`);
+    }
+  }
+  return blob.setName(`anh_${fileId}.${okMimes[mime]}`);
 }
 
 /**
