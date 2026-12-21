@@ -78,6 +78,14 @@ Thêm một nhóm mới: đợi nhóm có người nhắn, mở `NGUON`, chọn 
 
 `message_id` là khoá chống trùng. Không có `message_id` thì L2 tự sinh hash từ `group_id + sender_id + text`.
 
+## Tin không đăng: quỹ căn / bảng hàng (L3)
+
+Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng) không phải tin rao một căn, nên bỏ qua cả cụm chữ và ảnh, không gọi AI, không đăng.
+
+- Lớp 1, cứng, không tốn lượt AI: `isStockTableMessage_()`. Có từ khoá trong `SKIP_KEYWORDS` (CONFIG, cách nhau dấu phẩy, `NONE` = tắt) và **không** có giá cụ thể (vd "3,2 tỷ", "10tr"). Tin rao thật có nhắc "quỹ căn" kèm giá vẫn đi tiếp.
+- Lớp 2, mềm: prompt soạn bài dặn AI trả `SKIP_NOT_BDS` với bảng hàng không nêu một căn cụ thể.
+- Thêm từ khoá mới = sửa CONFIG, không sửa code.
+
 ## Đăng nhiều page (L5)
 
 Tin BÁN (AI soạn xong, không bị loại, không phải tin cho thuê) đăng lên page Mai BĐS **và** các page phụ trong cùng một lượt chạy. Tin cho thuê chỉ lên page Lumi.

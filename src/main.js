@@ -35,6 +35,10 @@ const CONFIG = {
   RENTAL_HOTLINE: "0963.453.610 (em Mai)",
   RENTAL_HASHTAGS: "#ChoThueChungCu #CanHoChoThue #ChoThueCanHoHaNoi #MaiBDS",
   
+  // Tin thông báo quỹ căn / bảng hàng (thường kèm ảnh chụp bảng): bỏ qua, không đăng.
+  // Từ khoá cách nhau dấu phẩy; sheet "CONFIG" khoá SKIP_KEYWORDS ghi đè được ("NONE" = tắt bộ lọc này).
+  SKIP_KEYWORDS: "quỹ căn,quỹ hàng,bảng hàng,giỏ hàng,danh sách căn",
+
   // Model Vertex AI
   VERTEX_MODEL: "gemini-2.5-flash",
   
@@ -331,6 +335,15 @@ function processNewMessagesWithAI() {
       continue;
     }
 
+    // Tin quỹ căn / bảng hàng: bỏ qua cả cụm (chữ + ảnh bảng), không soạn, không đăng
+    if (isStockTableMessage_(combinedText)) {
+      items.forEach(it => {
+        sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
+        sheet.getRange(it.rowIndex, 12).setValue("Tin quỹ căn / bảng hàng: bỏ qua, không đăng");
+      });
+      continue;
+    }
+
     // ================= LUỒNG TIN RAO BĐS (VINHOMES) =================
     if (combinedText.length < 25) {
       items.forEach(it => {
@@ -518,6 +531,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 
 NHIỆM VỤ:
 - Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 
 🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU BẬT MÃ TÒA, LOẠI CĂN VÀ ĐIỂM MẠNH GIÁ/TÌNH TRẠNG]
@@ -575,6 +589,20 @@ function isRentalListing_(text) {
 }
 
 /**
+ * Tin thông báo quỹ căn / bảng hàng: có từ khoá (SKIP_KEYWORDS) và KHÔNG nêu giá cụ thể của một căn.
+ * Tin rao thật dù có nhắc "quỹ căn" thì có giá ("3,2 tỷ", "10tr") nên vẫn đi tiếp.
+ */
+function isStockTableMessage_(text) {
+  const raw = String(getSheetConfig_("SKIP_KEYWORDS", CONFIG.SKIP_KEYWORDS) || "").trim();
+  if (!raw || raw.toUpperCase() === "NONE") return false;
+  const t = String(text || "").toLowerCase();
+  const hit = raw.split(",").map(k => k.trim().toLowerCase()).filter(Boolean).some(k => t.indexOf(k) >= 0);
+  if (!hit) return false;
+  const hasPrice = /\d+([.,]\d+)?\s*(tỷ|tỉ|ty|triệu|tr)(?![\p{L}])/iu.test(t);
+  return !hasPrice;
+}
+
+/**
  * Nhóm Zalo chuyên tin cho thuê: mọi tin từ nhóm này đăng lên page cho thuê.
  * Danh sách ID nhóm ở Script Property RENTAL_GROUP_IDS (cách nhau dấu phẩy).
  */
@@ -620,6 +648,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 
 NHIỆM VỤ:
 ${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n" : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]

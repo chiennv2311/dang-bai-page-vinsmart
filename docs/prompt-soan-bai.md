@@ -60,6 +60,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 
 NHIỆM VỤ:
 - Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu ĐÚNG là tin rao BĐS, đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] rồi trình bày theo đúng bố cục sau:
 
 🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU MÃ TÒA, LOẠI CĂN VÀ GIÁ]
