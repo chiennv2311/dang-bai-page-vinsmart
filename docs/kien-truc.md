@@ -55,6 +55,27 @@ Graph API **chỉ** đăng được lên Page — không đăng lên profile cá
 }
 ```
 
+### Bổ sung: cầu nối gửi mọi tin, cổng nguồn ở L2 quyết định
+
+Cầu nối **không lọc** nhóm/người nữa. Payload thực tế (`doPost`) thêm hai trường để Apps Script nhận diện nguồn:
+
+| Trường | Ý nghĩa |
+|---|---|
+| `sourceKey` | Nhóm / Cộng đồng: ID luồng chat. Tin nhắn riêng: `DM:<ID người gửi>` |
+| `sourceName` | Tên nhóm hoặc tên người gửi (nếu lấy được), chỉ để người duyệt dễ nhận ra |
+
+Cầu nối cũ chỉ gửi `groupId`; `groupId = "DIRECT_MESSAGE"` vẫn được quy thành `DM:<senderId>`.
+
+Cổng nguồn (`src/20_SourceGate.js`) đọc sheet `NGUON` (Source_ID, Tên, Loại BAN/THUE, Bật):
+
+- Nguồn đã bật: xử lý như cũ; cột Loại quyết định lên page bán hay page thuê.
+- Nguồn lạ: tự thêm một dòng chờ duyệt (Bật = FALSE). **Không lưu nội dung, không tải ảnh**, trả `{"status":"ignored"}` ngay.
+- Nguồn đang tắt: trả `ignored` ngay.
+- Tin nhắn riêng duyệt **từng người**, không có "bật hết tin nhắn riêng".
+- Chưa có sheet `NGUON` (chưa chạy `khoiTaoNguon()`): cổng không chặn gì, giữ hành vi cũ.
+
+Thêm một nhóm mới: đợi nhóm có người nhắn, mở `NGUON`, chọn Loại, tích Bật. Không sửa code, không SSH vào VM.
+
 `message_id` là khoá chống trùng. Không có `message_id` thì L2 tự sinh hash từ `group_id + sender_id + text`.
 
 ## Nguyên tắc tái sử dụng

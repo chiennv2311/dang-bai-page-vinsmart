@@ -160,22 +160,31 @@ function getKnowledgeBaseText_() {
  * 1. WEBHOOK NHẬN DỮ LIỆU TỪ CẦU NỐI ZALO (zca-js)
  */
 function doPost(e) {
+  // Bước 0 (nhanh, chưa giữ khoá chính): xác thực rồi qua cổng nguồn (xem 20_SourceGate.js).
+  // Nguồn chưa duyệt bị trả "ignored" ngay: không lưu tin, không tải ảnh, không đợi gom tin.
+  let data;
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return createJsonResponse({ status: "error", message: "Empty payload" });
+    }
+    data = JSON.parse(e.postData.contents);
+    if (data.secret !== getScriptProp_("SECRET_TOKEN")) {
+      return createJsonResponse({ status: "unauthorized" });
+    }
+    const gate = checkSource_(resolveSourceKey_(data), data);
+    if (!gate.on) {
+      return createJsonResponse({ status: "ignored", reason: gate.reason });
+    }
+    data.groupId = gate.key; // cột B của Queue lưu khoá nguồn (nhóm hoặc DM:<id>)
+  } catch (gateErr) {
+    return createJsonResponse({ status: "error", message: gateErr.message });
+  }
+
   const lock = LockService.getScriptLock();
   lock.tryLock(30000);
   let response;
 
   try {
-    if (!e || !e.postData || !e.postData.contents) {
-      return createJsonResponse({ status: "error", message: "Empty payload" });
-    }
-
-    const data = JSON.parse(e.postData.contents);
-    const expectedToken = getScriptProp_("SECRET_TOKEN");
-
-    if (data.secret !== expectedToken) {
-      return createJsonResponse({ status: "unauthorized" });
-    }
-
     const sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
     if (!sheet) {
       throw new Error("Không tìm thấy trang tính: " + CONFIG.SHEET_NAME);
@@ -566,6 +575,13 @@ function isRentalListing_(text) {
  * Danh sách ID nhóm ở Script Property RENTAL_GROUP_IDS (cách nhau dấu phẩy).
  */
 function isRentalGroup_(groupId) {
+  return isRentalSource_(groupId);
+}
+
+/**
+ * Danh sách cũ (chỉ dùng khi sheet NGUON chưa có nguồn đó): Script Property RENTAL_GROUP_IDS.
+ */
+function isLegacyRentalGroup_(groupId) {
   if (!groupId) return false;
   const raw = PropertiesService.getScriptProperties().getProperty(CONFIG.RENTAL_GROUP_IDS_PROP) || CONFIG.RENTAL_GROUP_IDS;
   return raw.split(",").map(s => s.trim()).filter(Boolean).includes(String(groupId).trim());
@@ -759,6 +775,10 @@ function onEditTrigger(e) {
   if (!e || !e.range) return;
   
   const sheet = e.range.getSheet();
+  if (sheet.getName() === SOURCE_SHEET_NAME) {
+    CacheService.getScriptCache().remove(SOURCE_CACHE_KEY); // sửa NGUON có hiệu lực ngay
+    return;
+  }
   if (sheet.getName() !== CONFIG.SHEET_NAME) return;
   if (e.range.getColumn() !== 10 || e.range.getRow() < 2) return;
   if (e.value !== "TRUE") return;
