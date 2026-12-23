@@ -88,9 +88,12 @@ Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng)
 
 ## Đăng nhiều page (L5)
 
-Tin BÁN (AI soạn xong, không bị loại, không phải tin cho thuê) đăng lên page Mai BĐS **và** các page phụ trong cùng một lượt chạy. Tin cho thuê chỉ lên page Lumi.
+Tin BÁN (AI soạn xong, không bị loại, không phải tin cho thuê) đăng lên page Mai BĐS **và** các page phụ trong cùng một lượt chạy. Tin cho thuê lên page Lumi; riêng tin từ các nhóm được chỉ định lên thêm page thuê phụ.
 
 - Page phụ: `SALE_EXTRA_PAGE_IDS` (CONFIG, cách nhau dấu phẩy, `NONE` = tắt). Token mỗi page ở Script Property `TOKEN_PAGE_<id>`.
+- Page thuê phụ: `RENTAL_EXTRA_PAGE_IDS`, chỉ nhận tin từ nhóm trong `RENTAL_EXTRA_GROUP_IDS`. Chưa có token thì bỏ qua page đó, bài vẫn lên Lumi.
+- Page ID là ID của Graph API (`me/accounts`), **không phải** số trong link `profile.php?id=615...`.
+- Dự án mặc định của nhóm thuê khi soạn bài: `RENTAL_GROUP_PROJECTS` (`<ID nhóm>=<tên dự án>`), không khai báo = Lumi Hà Nội.
 - Thêm page mới: thêm Script Property + ghi id vào CONFIG, không sửa code.
 - Mỗi page đăng độc lập: page này lỗi không chặn page kia. Page nào đã đăng được ghi vào cột Note dạng `[PAGE_OK:<id>=<postId>]`, nên tự thử lại hoặc tích lại Approve chỉ đăng page còn thiếu, không đăng trùng.
 - Các lần gọi Facebook chạy lần lượt trong cùng một lượt, không phải song song thật.

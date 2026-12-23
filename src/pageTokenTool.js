@@ -1,6 +1,6 @@
 // ================= CÔNG CỤ TẠO TOKEN FANPAGE (L5 Publish) =================
 // Lấy 1 user token từ Graph API Explorer (tick page Mai BĐS, page Lumi và các page phụ trong
-// SALE_EXTRA_PAGE_IDS), dán vào Script Properties với khoá FB_USER_TOKEN, rồi chạy hàm taoTokenPage().
+// SALE_EXTRA_PAGE_IDS, RENTAL_EXTRA_PAGE_IDS), dán vào Script Properties với khoá FB_USER_TOKEN, rồi chạy hàm taoTokenPage().
 // Script lưu token CỦA TỪNG PAGE (không hết hạn) vào TOKEN_PAGE_MAI, TOKEN_PAGE_LUMI, TOKEN_PAGE_<id>,
 // rồi xoá các biến tên cũ. Token không bao giờ được in ra log.
 // Lưu ý: token người dùng KHÔNG đăng được bài của page (Facebook báo lỗi #200). Phải là token page
@@ -65,7 +65,7 @@ function taoTokenPage() {
   const targets = {};
   targets[CONFIG.MAI_PAGE_ID] = CONFIG.MAI_TOKEN_PROP;
   targets[CONFIG.LUMI_PAGE_ID] = CONFIG.LUMI_TOKEN_PROP;
-  getSaleExtraPageIds_().forEach(id => { targets[id] = "TOKEN_PAGE_" + id; });
+  getAllExtraPageIds_().forEach(id => { targets[id] = "TOKEN_PAGE_" + id; });
 
   const lines = [];
   const saved = {};
@@ -120,7 +120,7 @@ function kiemTraTokenPage() {
     { prop: CONFIG.MAI_TOKEN_PROP, pageId: CONFIG.MAI_PAGE_ID },
     { prop: CONFIG.LUMI_TOKEN_PROP, pageId: CONFIG.LUMI_PAGE_ID }
   ];
-  getSaleExtraPageIds_().forEach(id => checks.push({ prop: "TOKEN_PAGE_" + id, pageId: id }));
+  getAllExtraPageIds_().forEach(id => checks.push({ prop: "TOKEN_PAGE_" + id, pageId: id }));
   const lines = checks.map(c => {
     const token = getPageTokenOrEmpty_(c.prop);
     if (!token) return `- ${c.prop}: CHƯA CÓ`;

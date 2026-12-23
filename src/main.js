@@ -24,6 +24,15 @@ const CONFIG = {
   SALE_EXTRA_PAGE_IDS: "1046688345188157",
   LUMI_PAGE_ID: "987983447742669",
   LUMI_TOKEN_PROP: "TOKEN_PAGE_LUMI",
+  // Tin CHO THUÊ đến từ các nhóm RENTAL_EXTRA_GROUP_IDS đăng thêm lên các page này, ngoài page Lumi.
+  // Tin cho thuê từ nguồn khác KHÔNG lên các page này. Token ở TOKEN_PAGE_<id>; chưa có token thì tạm bỏ qua page.
+  // Phải là Page ID của Graph API, không phải số trong link profile.php?id=615...
+  // Sheet "CONFIG" ghi đè được cả hai khoá ("NONE" = tắt). Tên hiển thị: khoá LABEL_PAGE_<id>.
+  RENTAL_EXTRA_PAGE_IDS: "1454434891095124", // page "Cho Thuê Căn Hộ Vinhomes Smart City"
+  RENTAL_EXTRA_GROUP_IDS: "8492728004877607449,5501720262934519199",
+  // Dự án mặc định của từng nhóm cho thuê khi tin gốc không ghi tên dự án: <ID nhóm>=<tên dự án>, cách nhau
+  // dấu phẩy. Nhóm không có ở đây: Lumi Hà Nội. Sheet "CONFIG" ghi đè được.
+  RENTAL_GROUP_PROJECTS: "5501720262934519199=Vinhomes Smart City",
   // Tên biến cũ: chỉ đọc tạm khi chưa có tên mới; taoTokenPage() tự xoá sau khi lưu tên mới.
   OLD_TOKEN_PROPS: { TOKEN_PAGE_MAI: "FB_PAGE_TOKEN", TOKEN_PAGE_LUMI: "PAGE_CHO_THUE_TOKEN" },
 
@@ -479,7 +488,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
 
   try {
     const aiResult = rentalPageId
-      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup)
+      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId))
       : callGeminiRewriteBDS(text, knowledgeBase);
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
@@ -627,12 +636,25 @@ function getRentalPageId_() {
 }
 
 /**
- * Gọi Vertex AI soạn bài CHO THUÊ căn hộ cho page cho thuê
+ * Dự án mặc định của nhóm cho thuê theo RENTAL_GROUP_PROJECTS; không khai báo thì "" (= Lumi Hà Nội).
  */
-function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup) {
+function getRentalGroupProject_(groupId) {
+  const raw = String(getSheetConfig_("RENTAL_GROUP_PROJECTS", CONFIG.RENTAL_GROUP_PROJECTS) || "");
+  const hit = raw.split(",").map(x => x.split("=")).find(kv => kv[0].trim() === String(groupId).trim());
+  return hit && hit[1] ? hit[1].trim() : "";
+}
+
+/**
+ * Gọi Vertex AI soạn bài CHO THUÊ căn hộ cho page cho thuê.
+ * groupProject: dự án mặc định của nhóm Zalo, "" = Lumi Hà Nội.
+ */
+function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupProject) {
+  const projectRule = groupProject
+    ? `- Nhóm này là căn hộ dự án ${groupProject}: nếu tin gốc không ghi tên dự án khác thì dự án là ${groupProject}, tên tòa/phân khu đúng như tin gốc. KHÔNG ghi Lumi Hà Nội nếu tin gốc không nhắc tới Lumi. Tên tòa viết tắt không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] thì giữ nguyên, không tự suy ra phân khu.\n`
+    : "- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n";
   const hotline = getSheetConfig_("RENTAL_HOTLINE", CONFIG.RENTAL_HOTLINE);
   const hashtags = getSheetConfig_("RENTAL_HASHTAGS", CONFIG.RENTAL_HASHTAGS);
-  const prompt = `Bạn là chuyên viên cho thuê căn hộ chung cư cao cấp khu phía Tây Hà Nội, viết bài cho fanpage "Chung cư cao cấp giá tốt Lumi Hà Nội".
+  const prompt = `Bạn là chuyên viên cho thuê căn hộ chung cư cao cấp khu phía Tây Hà Nội, viết bài cho fanpage "${groupProject ? "Cho thuê căn hộ " + groupProject : "Chung cư cao cấp giá tốt Lumi Hà Nội"}".
 
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
@@ -647,7 +669,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
-${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n" : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
@@ -720,13 +742,13 @@ function publishApprovedPostsToFacebook() {
 
     if (!draftText && fileIds.length === 0) continue;
 
-    // Fanpage đích: tin cho thuê lên Lumi. Tin bán lên Mai BĐS VÀ các page phụ (SALE_EXTRA_PAGE_IDS)
+    // Fanpage đích: tin cho thuê lên Lumi (+ page thuê phụ nếu đến từ nhóm được chỉ định). Tin bán lên Mai BĐS VÀ các page phụ (SALE_EXTRA_PAGE_IDS)
     // trong cùng một lượt chạy.
     if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
     const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
     const targets = isRentalPage
-      ? [{ pageId: CONFIG.LUMI_PAGE_ID, tokenProp: CONFIG.LUMI_TOKEN_PROP, label: "Fanpage cho thuê Lumi Hà Nội" }]
+      ? getRentalTargets_(groupIdRaw)
       : getSaleTargets_();
 
     // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note)
@@ -828,15 +850,54 @@ function getSaleTargets_() {
   return targets;
 }
 
-function getSaleExtraPageIds_() {
-  const raw = String(getSheetConfig_("SALE_EXTRA_PAGE_IDS", CONFIG.SALE_EXTRA_PAGE_IDS) || "").trim();
-  if (!raw || raw.toUpperCase() === "NONE") return [];
-  const seen = {};
-  return raw.split(",").map(x => x.trim()).filter(id => {
-    if (!/^\d+$/.test(id) || id === CONFIG.MAI_PAGE_ID || id === CONFIG.LUMI_PAGE_ID || seen[id]) return false;
-    seen[id] = true;
-    return true;
+/**
+ * Các page đăng tin CHO THUÊ: Lumi (mọi tin thuê) + page phụ RENTAL_EXTRA_PAGE_IDS, chỉ khi tin đến
+ * từ nhóm trong RENTAL_EXTRA_GROUP_IDS. Page phụ chưa có token thì bỏ qua, không làm lỗi bài trên Lumi.
+ */
+function getRentalTargets_(groupId) {
+  const targets = [{
+    pageId: CONFIG.LUMI_PAGE_ID,
+    tokenProp: CONFIG.LUMI_TOKEN_PROP,
+    label: "Fanpage cho thuê Lumi Hà Nội"
+  }];
+  if (getIdListConfig_("RENTAL_EXTRA_GROUP_IDS").indexOf(String(groupId || "").trim()) < 0) return targets;
+  getRentalExtraPageIds_().forEach(id => {
+    const tokenProp = "TOKEN_PAGE_" + id;
+    if (!getPageTokenOrEmpty_(tokenProp)) {
+      Logger.log(`Page thuê phụ ${id}: chưa có ${tokenProp}, bỏ qua. Chạy taoTokenPage() để tạo.`);
+      return;
+    }
+    targets.push({
+      pageId: id,
+      tokenProp: tokenProp,
+      label: String(getSheetConfig_("LABEL_PAGE_" + id, "Page " + id))
+    });
   });
+  return targets;
+}
+
+function getSaleExtraPageIds_() {
+  return getExtraPageIds_("SALE_EXTRA_PAGE_IDS");
+}
+
+function getRentalExtraPageIds_() {
+  return getExtraPageIds_("RENTAL_EXTRA_PAGE_IDS");
+}
+
+/** Mọi page phụ (bán + thuê), dùng khi tạo và kiểm tra token. */
+function getAllExtraPageIds_() {
+  return getSaleExtraPageIds_().concat(getRentalExtraPageIds_()).filter((id, i, a) => a.indexOf(id) === i);
+}
+
+function getExtraPageIds_(key) {
+  return getIdListConfig_(key).filter(id => id !== CONFIG.MAI_PAGE_ID && id !== CONFIG.LUMI_PAGE_ID);
+}
+
+/** Danh sách ID (chỉ chữ số, bỏ trùng) từ sheet CONFIG, không có thì lấy mặc định trong code. "NONE" = rỗng. */
+function getIdListConfig_(key) {
+  const raw = String(getSheetConfig_(key, CONFIG[key]) || "").trim();
+  if (!raw || raw.toUpperCase() === "NONE") return [];
+  return raw.split(",").map(x => x.trim()).filter((id, i, a) => /^\d+$/.test(id) && a.indexOf(id) === i);
 }
 
 /**
@@ -1130,9 +1191,9 @@ function testPermissions() {
     " | Kho ảnh mẫu: " + fallbackFolder.getName()
   );
 
-  // Page phụ đăng tin bán: có token chưa, và có đúng là token CỦA PAGE đó không.
+  // Page phụ (bán và thuê): có token chưa, và có đúng là token CỦA PAGE đó không.
   // (Token người dùng đọc được tên page nhưng không đăng được bài: Facebook báo lỗi #200.)
-  getSaleExtraPageIds_().forEach(id => {
+  getAllExtraPageIds_().forEach(id => {
     const tok = getPageTokenOrEmpty_("TOKEN_PAGE_" + id);
     if (!tok) {
       Logger.log("Page phụ " + id + ": CHƯA có Script Property TOKEN_PAGE_" + id);
