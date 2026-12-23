@@ -34,7 +34,7 @@ const CONFIG = {
   RENTAL_EXTRA_GROUP_IDS: "8492728004877607449,5501720262934519199",
   // Dự án mặc định của từng nhóm cho thuê khi tin gốc không ghi tên dự án: <ID nhóm>=<tên dự án>, cách nhau
   // dấu phẩy. Nhóm không có ở đây: Lumi Hà Nội. Sheet "CONFIG" ghi đè được.
-  RENTAL_GROUP_PROJECTS: "5501720262934519199=Vinhomes Smart City",
+  RENTAL_GROUP_PROJECTS: "5501720262934519199=Vinhomes Smart City,6790329011507079673=Vinhomes Smart City",
   // Tên biến cũ: chỉ đọc tạm khi chưa có tên mới; taoTokenPage() tự xoá sau khi lưu tên mới.
   OLD_TOKEN_PROPS: { TOKEN_PAGE_MAI: "FB_PAGE_TOKEN", TOKEN_PAGE_LUMI: "PAGE_CHO_THUE_TOKEN" },
 
@@ -494,15 +494,22 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   }
 
   try {
-    const aiResult = rentalPageId
-      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId))
+    const compose = force => rentalPageId
+      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId), force)
       : callGeminiRewriteBDS(text, knowledgeBase);
+    let aiResult = compose(false);
+    // AI loại nhưng tin có đủ giá + loại căn. Tin thuê: bắt soạn lại. Tin bán: thường là dự án ngoài
+    // Smart City nên không ép đăng, chỉ báo email để người quyết định.
+    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
+    if (suspicious && rentalPageId) aiResult = compose(true);
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
     }
     if (aiResult.startsWith("SKIP_NOT_BDS")) {
       sheet.getRange(rowNum, 8).setValue("IGNORED");
-      appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS");
+      appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS" +
+        (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn, có thể là dự án ngoài tab Kiến thức" : ""));
+      if (suspicious) notifySkippedListing_(rowNum, text);
     } else {
       sheet.getRange(rowNum, 9).setValue(aiResult);
       if (CONFIG.AUTO_PUBLISH) {
@@ -515,6 +522,33 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   } catch (aiErr) {
     sheet.getRange(rowNum, 8).setValue("ERROR");
     appendNote_(sheet, rowNum, "Lỗi Vertex AI: " + aiErr.message);
+  }
+}
+
+/**
+ * Tin có đủ dấu hiệu rao MỘT căn: có giá và có loại căn hoặc diện tích. Loại bài báo dài và bảng nhiều giá.
+ */
+function looksLikeListing_(text) {
+  const t = String(text || "").toLowerCase();
+  if (t.length > 700) return false;
+  const prices = t.match(/\d+([.,]\d+)?\s*(tỷ|tỉ|ty|triệu|trieu|tr)(?!\p{L})/giu) || [];
+  const labeledPrice = /giá[^\n\d]{0,20}\d/u.test(t);
+  const unit = /(^|[^\p{L}\d])(\d\s*(pn|n|ngủ|phòng ngủ)|stu|studio)(?!\p{L})|\d\s*(pn|n)\s*\d|\d+([.,]\d+)?\s*m2/iu.test(t);
+  return (prices.length > 0 || labeledPrice) && prices.length <= 4 && unit;
+}
+
+/** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
+function notifySkippedListing_(rowNum, text) {
+  if (!CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
+  try {
+    MailApp.sendEmail({
+      to: CONFIG.NOTIFY_EMAIL,
+      subject: `[Cần xem] AI không đăng tin rao ở dòng ${rowNum}`,
+      body: "AI loại tin này nhưng tin có đủ giá và loại căn. Có thể căn thuộc dự án chưa có trong tab Kiến thức.\n" +
+        "Muốn đăng: ở sheet Queue, viết nội dung vào cột AI_Draft, đổi Status thành DRAFTED rồi tích Approve.\n\n" + text
+    });
+  } catch (e) {
+    Logger.log("Không gửi được email báo tin bị loại: " + e.message);
   }
 }
 
@@ -656,10 +690,14 @@ function getRentalGroupProject_(groupId) {
  * Gọi Vertex AI soạn bài CHO THUÊ căn hộ cho page cho thuê.
  * groupProject: dự án mặc định của nhóm Zalo, "" = Lumi Hà Nội.
  */
-function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupProject) {
+function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupProject, forceListing) {
   const projectRule = groupProject
     ? `- Nhóm này là căn hộ dự án ${groupProject}: nếu tin gốc không ghi tên dự án khác thì dự án là ${groupProject}, tên tòa/phân khu đúng như tin gốc. KHÔNG ghi Lumi Hà Nội nếu tin gốc không nhắc tới Lumi. Tên tòa viết tắt không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] thì giữ nguyên, không tự suy ra phân khu.\n`
     : "- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n";
+  const skipRules = forceListing
+    ? "- ĐÃ XÁC NHẬN tin này rao một căn cụ thể: bắt buộc soạn bài, KHÔNG trả SKIP_NOT_BDS."
+    : `- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS`;
   const hotline = getSheetConfig_("RENTAL_HOTLINE", CONFIG.RENTAL_HOTLINE);
   const hashtags = getSheetConfig_("RENTAL_HASHTAGS", CONFIG.RENTAL_HASHTAGS);
   const prompt = `Bạn là chuyên viên cho thuê căn hộ chung cư cao cấp khu phía Tây Hà Nội, viết bài cho fanpage "${groupProject ? "Cho thuê căn hộ " + groupProject : "Chung cư cao cấp giá tốt Lumi Hà Nội"}".
@@ -667,7 +705,7 @@ function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupP
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
 2. TUYỆT ĐỐI KHÔNG bịa số tầng, hướng, diện tích, giá, thời hạn thuê, tiền cọc, phí dịch vụ nếu tin gốc không nêu.
-3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng.
+3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
 
 QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: không dùng *, **, _, ~ hay gạch đầu dòng (-).
@@ -677,8 +715,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
-${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
-- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
+${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}${skipRules}
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
@@ -796,7 +833,7 @@ function publishApprovedPostsToFacebook() {
 
     if (failed.length === 0) {
       sheet.getRange(rowNum, 8).setValue("POSTED");
-      sheet.getRange(rowNum, 11).setValue(posted.map(p => p.postId).join(","));
+      sheet.getRange(rowNum, 11).setNumberFormat("@").setValue(posted.map(p => p.postId).join(","));
 
       const latencySec = Math.round((Date.now() - new Date(values[i][0]).getTime()) / 1000);
       const retryNote = prevRetries > 0 ? ` (được ở lần thử thứ ${prevRetries + 1})` : "";

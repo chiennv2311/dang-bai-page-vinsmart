@@ -85,6 +85,7 @@ Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng)
 - Lớp 1, cứng, không tốn lượt AI: `isStockTableMessage_()`. Có từ khoá trong `SKIP_KEYWORDS` (CONFIG, cách nhau dấu phẩy, `NONE` = tắt) và **không** có giá cụ thể (vd "3,2 tỷ", "10tr"). Tin rao thật có nhắc "quỹ căn" kèm giá vẫn đi tiếp.
 - Lớp 2, mềm: prompt soạn bài dặn AI trả `SKIP_NOT_BDS` với bảng hàng không nêu một căn cụ thể.
 - Thêm từ khoá mới = sửa CONFIG, không sửa code.
+- AI loại một tin có đủ giá và loại căn (`looksLikeListing_()`): tin thuê thì bắt AI soạn lại; tin bán thì không đăng nhưng gửi email "Cần xem", vì thường là dự án ngoài Smart City.
 
 ## Đăng nhiều page (L5)
 

@@ -3,7 +3,7 @@
  * Đây là hàm dùng chung cho tất cả các yêu cầu tạo văn bản.
  * @param {string} prompt - Nội dung câu lệnh gửi cho Gemini.
  * @param {string} model - Tên model muốn sử dụng (ví dụ: "gemini-2.5-flash-lite").
- * @returns {string} - Văn bản do Gemini tạo ra.
+ * @returns {string} - Văn bản do Gemini tạo ra. Lỗi thì ném ngoại lệ.
  */
 function callVertexAIGemini_(prompt, model) {
   const PROJECT_ID = "gen-lang-client-0438581918";
@@ -28,26 +28,27 @@ function callVertexAIGemini_(prompt, model) {
     muteHttpExceptions: true // Bắt lỗi thủ công để có log chi tiết
   };
 
-  try {
-    const response = UrlFetchApp.fetch(url, options);
-    const responseCode = response.getResponseCode();
-    const responseText = response.getContentText();
-
-    if (responseCode !== 200) {
-      Logger.log(`❌ Lỗi Vertex AI API - Model: ${model} - HTTP Status: ${responseCode}. Response: ${responseText}`);
-      return `Lỗi từ API với model ${model}, không thể nhận đề xuất.`;
+  // Lỗi thì thử lại 1 lần rồi NÉM LỖI. Không trả câu báo lỗi dạng văn bản: câu đó sẽ bị đăng lên page như bài viết.
+  let lastError = "";
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    if (attempt > 1) Utilities.sleep(3000);
+    try {
+      const response = UrlFetchApp.fetch(url, options);
+      const code = response.getResponseCode();
+      const body = response.getContentText();
+      if (code === 200) {
+        const text = JSON.parse(body).candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (text) return text;
+        lastError = "Gemini không trả về nội dung";
+      } else {
+        lastError = `HTTP ${code}: ${body.slice(0, 200)}`;
+      }
+    } catch (e) {
+      lastError = e.message;
     }
-
-    const json = JSON.parse(responseText);
-    if (!json.candidates || json.candidates.length === 0) {
-      Logger.log(`❌ Lỗi Vertex AI API - Không có nội dung trả về. Response: ${JSON.stringify(json)}`);
-      return "Không có nội dung trả về từ Gemini.";
-    }
-    return json.candidates[0]?.content?.parts?.[0]?.text?.trim() || "Không có đề xuất.";
-  } catch (e) {
-    Logger.log("❌ Lỗi nghiêm trọng khi gọi Vertex AI API: " + e.toString());
-    return "Lỗi hệ thống khi kết nối tới Gemini.";
+    Logger.log(`❌ Lỗi Vertex AI (${model}), lần ${attempt}: ${lastError}`);
   }
+  throw new Error(lastError);
 }
 
 
