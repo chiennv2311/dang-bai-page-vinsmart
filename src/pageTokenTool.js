@@ -1,26 +1,20 @@
 // ================= CÔNG CỤ TẠO TOKEN FANPAGE (L5 Publish) =================
-// Lấy 1 user token từ Graph API Explorer (tick page Mai BĐS, page Lumi và các page phụ trong
-// SALE_EXTRA_PAGE_IDS, RENTAL_EXTRA_PAGE_IDS), dán vào Script Properties với khoá FB_USER_TOKEN, rồi chạy hàm taoTokenPage().
-// Script lưu token CỦA TỪNG PAGE (không hết hạn) vào TOKEN_PAGE_MAI, TOKEN_PAGE_LUMI, TOKEN_PAGE_<id>,
-// rồi xoá các biến tên cũ. Token không bao giờ được in ra log.
+// Cách thường dùng: dán token vào sheet PAGE (xem 50_PageSheet.js). taoTokenPage() là cách dự phòng, đọc
+// user token từ Script Property FB_USER_TOKEN. Token không bao giờ được in ra log.
 // Lưu ý: token người dùng KHÔNG đăng được bài của page (Facebook báo lỗi #200). Phải là token page
-// lấy qua me/accounts, hàm này làm đúng việc đó.
+// lấy qua me/accounts, file này làm đúng việc đó.
 
 const FB_GRAPH_VERSION_ = "v21.0";
 const USER_TOKEN_PROP_ = "FB_USER_TOKEN";
 const REQUIRED_PAGE_SCOPES_ = ["pages_show_list", "pages_read_engagement", "pages_manage_posts"];
 
 /**
- * Chạy tay trong editor. Đọc FB_USER_TOKEN, lưu token page Mai vào TOKEN_PAGE_MAI và
- * page Lumi vào TOKEN_PAGE_LUMI (luôn ghi đè), xoá FB_USER_TOKEN và các biến tên cũ.
- * - Có FB_APP_ID + FB_APP_SECRET thì tự gia hạn user token (khỏi bấm Extend ở Access Token Tool).
+ * Từ user token lấy danh sách page kèm token page [{ id, name, access_token, tasks }].
+ * Thiếu quyền hoặc token ngắn hạn thì ném lỗi, người gọi không lưu gì.
+ * Có FB_APP_ID + FB_APP_SECRET thì tự gia hạn user token (khỏi bấm Extend ở Access Token Tool).
  */
-function taoTokenPage() {
+function fetchPagesFromUserToken_(userToken) {
   const props = PropertiesService.getScriptProperties();
-  let userToken = cleanToken_(props.getProperty(USER_TOKEN_PROP_)); // chỉ lấy đúng đoạn token, bỏ chữ thừa lỡ dán kèm
-  if (!userToken) {
-    throw new Error(`Chưa có "${USER_TOKEN_PROP_}" trong Script Properties. Dán user token vào đó rồi chạy lại.`);
-  }
 
   // 1. Token phải có đủ quyền đăng bài, thiếu thì dừng, không ghi gì
   const perms = graphGet_("me/permissions", { access_token: userToken }).data || [];
@@ -52,45 +46,33 @@ function taoTokenPage() {
   if (userExp.expiresAt > 0 && userExp.expiresAt * 1000 - Date.now() < 7 * 24 * 3600 * 1000) {
     throw new Error("User token là token NGẮN HẠN (" + userExp.label + "), chưa lưu gì. " +
       "Dán token vào Access Token Debugger (developers.facebook.com/tools/debug/accesstoken), bấm " +
-      "'Gia hạn mã truy cập' (Extend Access Token), copy token mới vào FB_USER_TOKEN rồi chạy lại.");
+      "'Gia hạn mã truy cập' (Extend Access Token), copy token mới rồi dán lại.");
   }
 
-  // 3. Lấy token page Mai và page Lumi, lưu vào 2 biến cố định
-  const pages = graphGet_("me/accounts", {
+  // 3. Lấy token của từng page
+  return graphGet_("me/accounts", {
     fields: "id,name,access_token,tasks",
     limit: 100,
     access_token: userToken
   }).data || [];
+}
 
-  const targets = {};
-  targets[CONFIG.MAI_PAGE_ID] = CONFIG.MAI_TOKEN_PROP;
-  targets[CONFIG.LUMI_PAGE_ID] = CONFIG.LUMI_TOKEN_PROP;
-  getAllExtraPageIds_().forEach(id => { targets[id] = "TOKEN_PAGE_" + id; });
-
-  const lines = [];
-  const saved = {};
-  pages.forEach(p => {
-    const prop = targets[p.id];
-    if (!prop) return; // page khác: không dùng
-    const canPost = (p.tasks || []).indexOf("CREATE_CONTENT") >= 0;
-    if (!canPost) {
-      lines.push(`- ${p.name}: BỎ QUA, tài khoản không có quyền tạo nội dung trên page này`);
-      return;
-    }
-    props.setProperty(prop, p.access_token);
-    saved[prop] = true;
-    lines.push(`- ${p.name}: ĐÃ LƯU ${prop} | ${tokenExpiry_(p.access_token, userToken).label}`);
-  });
-  Object.keys(targets).map(id => targets[id]).forEach(prop => {
-    if (!saved[prop]) lines.push(`- ${prop}: KHÔNG có trong token, giữ nguyên (lúc tạo token nhớ tick page này)`);
-  });
-
-  // 4. Dọn biến tên cũ (tên mới đã có thì tên cũ không còn dùng)
+/**
+ * DỰ PHÒNG, chạy tay trong editor: đọc FB_USER_TOKEN, lưu token cho mọi page trong sheet PAGE,
+ * xoá FB_USER_TOKEN và các biến tên cũ. Kết quả từng page xem ở cột "Trạng thái token".
+ */
+function taoTokenPage() {
+  const props = PropertiesService.getScriptProperties();
+  const userToken = cleanToken_(props.getProperty(USER_TOKEN_PROP_)); // bỏ chữ thừa lỡ dán kèm
+  if (!userToken) {
+    throw new Error(`Chưa có "${USER_TOKEN_PROP_}" trong Script Properties. Dán token vào sheet PAGE thì không cần hàm này.`);
+  }
+  ensurePageSheet_();
+  applyUserTokenToSheet_(SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAGE_SHEET_NAME), userToken);
   const removed = donBienCu_(props);
   props.deleteProperty(USER_TOKEN_PROP_);
-  Logger.log("Kết quả tạo token page:\n" + lines.join("\n") +
-    (removed.length ? "\nĐã xoá biến cũ: " + removed.join(", ") : "") +
-    `\nĐã xoá ${USER_TOKEN_PROP_} khỏi Script Properties.`);
+  Logger.log("Đã cập nhật sheet PAGE, xem cột Trạng thái token." +
+    (removed.length ? "\nĐã xoá biến cũ: " + removed.join(", ") : ""));
 }
 
 /**
@@ -113,14 +95,11 @@ function donBienCu_(props) {
 }
 
 /**
- * Chạy tay trong editor: kiểm tra token các page (Mai, Lumi, page phụ) còn dùng được, đúng page, đủ quyền đăng.
+ * Chạy tay trong editor: kiểm tra token các page trong sheet PAGE còn dùng được, đúng page, đủ quyền đăng.
  */
 function kiemTraTokenPage() {
-  const checks = [
-    { prop: CONFIG.MAI_TOKEN_PROP, pageId: CONFIG.MAI_PAGE_ID },
-    { prop: CONFIG.LUMI_TOKEN_PROP, pageId: CONFIG.LUMI_PAGE_ID }
-  ];
-  getAllExtraPageIds_().forEach(id => checks.push({ prop: "TOKEN_PAGE_" + id, pageId: id }));
+  const checks = getPageRows_().filter(p => /^\d+$/.test(p.id))
+    .map(p => ({ prop: pageTokenProp_(p.id), pageId: p.id }));
   const lines = checks.map(c => {
     const token = getPageTokenOrEmpty_(c.prop);
     if (!token) return `- ${c.prop}: CHƯA CÓ`;

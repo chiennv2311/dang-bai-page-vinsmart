@@ -8,11 +8,13 @@ const CONFIG = {
   FALLBACK_IMAGE_FOLDER_ID: "1S510iW-MtVcjWAwPuWubvdHE8Bjj-byp",
   FALLBACK_IMAGE_COUNT: 3,
   
-  // ===== 2 FANPAGE ĐĂNG TỰ ĐỘNG =====
+  // ===== FANPAGE ĐĂNG TỰ ĐỘNG =====
+  // Danh sách page đích và token quản lý ở sheet "PAGE" (xem 50_PageSheet.js). Các ID dưới đây chỉ dùng
+  // để tạo sheet đó lần đầu; sau đó thêm bớt page trong sheet, không sửa ở đây.
   // Token mỗi page lưu ở Script Properties với tên cố định:
   //   TOKEN_PAGE_MAI  = page "Vinhomes Smart City - Mai BĐS" (tin chuyển nhượng)
   //   TOKEN_PAGE_LUMI = page "Cho thuê căn hộ Lumi Hà Nội" (tin cho thuê, nhóm Zalo AI ĐĂNG THUÊ)
-  // Tạo hoặc thay token: dán user token vào FB_USER_TOKEN rồi chạy taoTokenPage().
+  // Tạo hoặc thay token: dán token vào cột Token của sheet "PAGE".
   MAX_VIDEO_MB: 45,
   // Đăng lỗi thì tự thử lại ở lượt chạy sau (1 phút/lượt), tối đa ngần này lần, rồi mới báo lỗi
   MAX_PUBLISH_RETRIES: 2,
@@ -117,7 +119,7 @@ function getPageTokenOrEmpty_(prop) {
 
 function getPageToken_(prop) {
   const val = getPageTokenOrEmpty_(prop);
-  if (!val) throw new Error(`Chưa có "${prop}" trong Script Properties. Chạy taoTokenPage() để tạo.`);
+  if (!val) throw new Error(`Chưa có "${prop}" trong Script Properties. Dán token vào sheet PAGE.`);
   return val;
 }
 
@@ -279,6 +281,11 @@ function runAutomationPipeline(lockWaitMs) {
   if (!lock.tryLock(typeof lockWaitMs === "number" ? lockWaitMs : 5000)) return;
 
   try {
+    try {
+      syncPageTokens_(); // sheet PAGE: cất token vừa dán
+    } catch (pageSheetErr) {
+      Logger.log("Lỗi xử lý sheet PAGE: " + pageSheetErr.message); // không chặn việc đăng bài
+    }
     processNewMessagesWithAI();
     processWaitingListings_();
     publishApprovedPostsToFacebook();
@@ -480,7 +487,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   const fromRentalGroup = isRentalGroup_(groupId);
   if (fromRentalGroup || isRentalListing_(text)) {
     try {
-      rentalPageId = getRentalPageId_();
+      rentalPageId = getRentalPageId_(groupId);
     } catch (rentErr) {
       appendNote_(sheet, rowNum, "Không đăng được page cho thuê, tạm soạn như tin thường: " + rentErr.message);
     }
@@ -629,10 +636,11 @@ function isLegacyRentalGroup_(groupId) {
 }
 
 /**
- * ID page Lumi khi đã có token page Lumi, chưa có thì "" (tin cho thuê soạn như tin thường).
+ * ID page cho thuê đầu tiên nhận được tin này (đã có token), không có thì "" (soạn như tin thường).
  */
-function getRentalPageId_() {
-  return getPageTokenOrEmpty_(CONFIG.LUMI_TOKEN_PROP) ? CONFIG.LUMI_PAGE_ID : "";
+function getRentalPageId_(groupId) {
+  const targets = getPageTargets_("THUE", groupId).targets;
+  return targets.length ? targets[0].pageId : "";
 }
 
 /**
@@ -742,14 +750,12 @@ function publishApprovedPostsToFacebook() {
 
     if (!draftText && fileIds.length === 0) continue;
 
-    // Fanpage đích: tin cho thuê lên Lumi (+ page thuê phụ nếu đến từ nhóm được chỉ định). Tin bán lên Mai BĐS VÀ các page phụ (SALE_EXTRA_PAGE_IDS)
-    // trong cùng một lượt chạy.
+    // Fanpage đích lấy từ sheet PAGE theo loại tin (BAN / THUE) và nhóm nguồn.
     if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
     const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
-    const targets = isRentalPage
-      ? getRentalTargets_(groupIdRaw)
-      : getSaleTargets_();
+    const route = getPageTargets_(isRentalPage ? "THUE" : "BAN", groupIdRaw);
+    const targets = route.targets;
 
     // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note)
     const retryMatch = noteRaw.match(/\[RETRY:(\d+)\]/);
@@ -761,6 +767,14 @@ function publishApprovedPostsToFacebook() {
     const doneMap = parsePageOk_(noteRaw);
     const posted = [];  // { label, postId }
     const failed = [];  // { label, message }
+    if (targets.length === 0) {
+      failed.push({
+        label: "Sheet PAGE",
+        message: route.noToken.length
+          ? "chưa có token cho " + route.noToken.join(", ")
+          : `không có page nào đang Bật nhận tin ${isRentalPage ? "THUE" : "BAN"} từ nguồn này`
+      });
+    }
     targets.forEach(t => {
       if (doneMap[t.pageId]) {
         posted.push({ label: t.label, postId: doneMap[t.pageId] });
@@ -787,7 +801,8 @@ function publishApprovedPostsToFacebook() {
       const latencySec = Math.round((Date.now() - new Date(values[i][0]).getTime()) / 1000);
       const retryNote = prevRetries > 0 ? ` (được ở lần thử thứ ${prevRetries + 1})` : "";
       const pagesNote = posted.length > 1 ? ` lên ${posted.length} page` : "";
-      const postNote = `Đăng thành công${pagesNote} lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)`;
+      const postNote = `Đăng thành công${pagesNote} lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)` +
+        (route.noToken.length ? ` | Bỏ qua page chưa có token: ${route.noToken.join(", ")}` : "");
       const baseNote = prevRetries > 0 ? rentalTag : stripPageOk_(noteRaw);
       sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
@@ -830,63 +845,6 @@ function publishApprovedPostsToFacebook() {
       });
     }
   }
-}
-
-/**
- * Các page đăng tin BÁN: Mai BĐS (bắt buộc) + page phụ trong SALE_EXTRA_PAGE_IDS.
- * Thêm page mới = thêm Script Property TOKEN_PAGE_<id> và ghi id vào CONFIG, không sửa code.
- */
-function getSaleTargets_() {
-  const targets = [{
-    pageId: CONFIG.MAI_PAGE_ID,
-    tokenProp: CONFIG.MAI_TOKEN_PROP,
-    label: "Fanpage Vinhomes Smart City - Mai BĐS"
-  }];
-  getSaleExtraPageIds_().forEach(id => targets.push({
-    pageId: id,
-    tokenProp: "TOKEN_PAGE_" + id,
-    label: String(getSheetConfig_("LABEL_PAGE_" + id, "Page " + id))
-  }));
-  return targets;
-}
-
-/**
- * Các page đăng tin CHO THUÊ: Lumi (mọi tin thuê) + page phụ RENTAL_EXTRA_PAGE_IDS, chỉ khi tin đến
- * từ nhóm trong RENTAL_EXTRA_GROUP_IDS. Page phụ chưa có token thì bỏ qua, không làm lỗi bài trên Lumi.
- */
-function getRentalTargets_(groupId) {
-  const targets = [{
-    pageId: CONFIG.LUMI_PAGE_ID,
-    tokenProp: CONFIG.LUMI_TOKEN_PROP,
-    label: "Fanpage cho thuê Lumi Hà Nội"
-  }];
-  if (getIdListConfig_("RENTAL_EXTRA_GROUP_IDS").indexOf(String(groupId || "").trim()) < 0) return targets;
-  getRentalExtraPageIds_().forEach(id => {
-    const tokenProp = "TOKEN_PAGE_" + id;
-    if (!getPageTokenOrEmpty_(tokenProp)) {
-      Logger.log(`Page thuê phụ ${id}: chưa có ${tokenProp}, bỏ qua. Chạy taoTokenPage() để tạo.`);
-      return;
-    }
-    targets.push({
-      pageId: id,
-      tokenProp: tokenProp,
-      label: String(getSheetConfig_("LABEL_PAGE_" + id, "Page " + id))
-    });
-  });
-  return targets;
-}
-
-function getSaleExtraPageIds_() {
-  return getExtraPageIds_("SALE_EXTRA_PAGE_IDS");
-}
-
-function getRentalExtraPageIds_() {
-  return getExtraPageIds_("RENTAL_EXTRA_PAGE_IDS");
-}
-
-/** Mọi page phụ (bán + thuê), dùng khi tạo và kiểm tra token. */
-function getAllExtraPageIds_() {
-  return getSaleExtraPageIds_().concat(getRentalExtraPageIds_()).filter((id, i, a) => a.indexOf(id) === i);
 }
 
 function getExtraPageIds_(key) {
@@ -938,6 +896,16 @@ function onEditTrigger(e) {
   const sheet = e.range.getSheet();
   if (sheet.getName() === SOURCE_SHEET_NAME) {
     CacheService.getScriptCache().remove(SOURCE_CACHE_KEY); // sửa NGUON có hiệu lực ngay
+    return;
+  }
+  if (sheet.getName() === PAGE_SHEET_NAME) {
+    const pageLock = LockService.getScriptLock();
+    if (!pageLock.tryLock(10000)) return; // đang bận: lượt chạy mỗi phút sẽ xử lý
+    try {
+      syncPageTokens_();
+    } finally {
+      pageLock.releaseLock();
+    }
     return;
   }
   if (sheet.getName() !== CONFIG.SHEET_NAME) return;
@@ -1191,28 +1159,7 @@ function testPermissions() {
     " | Kho ảnh mẫu: " + fallbackFolder.getName()
   );
 
-  // Page phụ (bán và thuê): có token chưa, và có đúng là token CỦA PAGE đó không.
-  // (Token người dùng đọc được tên page nhưng không đăng được bài: Facebook báo lỗi #200.)
-  getAllExtraPageIds_().forEach(id => {
-    const tok = getPageTokenOrEmpty_("TOKEN_PAGE_" + id);
-    if (!tok) {
-      Logger.log("Page phụ " + id + ": CHƯA có Script Property TOKEN_PAGE_" + id);
-      return;
-    }
-    const res = UrlFetchApp.fetch("https://graph.facebook.com/v21.0/me?fields=id,name", {
-      headers: { Authorization: "Bearer " + tok },
-      muteHttpExceptions: true
-    });
-    const j = JSON.parse(res.getContentText());
-    if (j.error) {
-      Logger.log("Page phụ " + id + ": LỖI token: " + j.error.message);
-    } else if (String(j.id) !== String(id)) {
-      Logger.log("Page phụ " + id + ": SAI LOẠI TOKEN, đây là token của \"" + j.name +
-        "\" (không phải token page). Chạy taoTokenPage() để lấy token đúng.");
-    } else {
-      Logger.log("Page phụ " + id + ": OK, token đúng page \"" + j.name + "\"");
-    }
-  });
+  kiemTraTokenPage(); // token từng page trong sheet PAGE
 }
 
 /**

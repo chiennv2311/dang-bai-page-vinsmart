@@ -88,13 +88,15 @@ Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng)
 
 ## Đăng nhiều page (L5)
 
-Tin BÁN (AI soạn xong, không bị loại, không phải tin cho thuê) đăng lên page Mai BĐS **và** các page phụ trong cùng một lượt chạy. Tin cho thuê lên page Lumi; riêng tin từ các nhóm được chỉ định lên thêm page thuê phụ.
+Page đích và token quản lý ở sheet `PAGE` (`src/50_PageSheet.js`), mỗi dòng 1 page. Sheet tự tạo ở lượt chạy đầu.
 
-- Page phụ: `SALE_EXTRA_PAGE_IDS` (CONFIG, cách nhau dấu phẩy, `NONE` = tắt). Token mỗi page ở Script Property `TOKEN_PAGE_<id>`.
-- Page thuê phụ: `RENTAL_EXTRA_PAGE_IDS`, chỉ nhận tin từ nhóm trong `RENTAL_EXTRA_GROUP_IDS`. Chưa có token thì bỏ qua page đó, bài vẫn lên Lumi.
-- Page ID là ID của Graph API (`me/accounts`), **không phải** số trong link `profile.php?id=615...`.
+- Một tin đăng lên mọi page đang **Bật** có cùng Loại tin (BAN / THUE); cột "Chỉ nhận từ nhóm" để trống = nhận mọi nhóm.
+- Thêm page = thêm dòng. Ngừng đăng = bỏ tích Bật hoặc xoá dòng. Không sửa code.
+- Token: dán vào cột Token của dòng bất kỳ, trong khoảng 1 phút script tự xử lý. User token thì lấy token cho mọi page trong sheet; token page thì lưu cho dòng đó. Token chuyển vào Script Properties (`TOKEN_PAGE_<id>`), ô chỉ còn 4 ký tự cuối.
+- Page chưa có token thì bỏ qua, ghi vào Note, không làm lỗi các page khác. Không còn page nào nhận tin thì báo lỗi qua email.
+- Page ID là ID của Graph API, **không phải** số trong link `profile.php?id=615...`. Không biết thì để trống, gõ đúng tên page, script tự điền khi dán user token.
+- `SALE_EXTRA_PAGE_IDS`, `RENTAL_EXTRA_PAGE_IDS`, `RENTAL_EXTRA_GROUP_IDS` trong code chỉ dùng để tạo sheet lần đầu.
 - Dự án mặc định của nhóm thuê khi soạn bài: `RENTAL_GROUP_PROJECTS` (`<ID nhóm>=<tên dự án>`), không khai báo = Lumi Hà Nội.
-- Thêm page mới: thêm Script Property + ghi id vào CONFIG, không sửa code.
 - Mỗi page đăng độc lập: page này lỗi không chặn page kia. Page nào đã đăng được ghi vào cột Note dạng `[PAGE_OK:<id>=<postId>]`, nên tự thử lại hoặc tích lại Approve chỉ đăng page còn thiếu, không đăng trùng.
 - Các lần gọi Facebook chạy lần lượt trong cùng một lượt, không phải song song thật.
 
