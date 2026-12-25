@@ -50,6 +50,10 @@ const CONFIG = {
   // Từ khoá cách nhau dấu phẩy; sheet "CONFIG" khoá SKIP_KEYWORDS ghi đè được ("NONE" = tắt bộ lọc này).
   SKIP_KEYWORDS: "quỹ căn,quỹ hàng,bảng hàng,giỏ hàng,danh sách căn",
 
+  // Hashtag cho tin BÁN căn thuộc dự án ngoài Vinhomes Smart City. Sheet "CONFIG" ghi đè được.
+  // Không đặt #VinhomesSmartCity ở đây: code dựa vào hashtag đó để biết bài thuộc Smart City hay không.
+  SALE_OTHER_HASHTAGS: "#ChuyenNhuongChungCu #CanHoHaNoi #MaiBDS",
+
   // Model Vertex AI
   VERTEX_MODEL: "gemini-2.5-flash",
   
@@ -467,11 +471,13 @@ function processWaitingListings_() {
  */
 function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   let ids = imageIds.slice();
+  let usedSampleImages = false;
   if (ids.length === 0) {
     try {
       const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
       if (fallbackIds.length > 0) {
         ids = fallbackIds;
+        usedSampleImages = true;
         appendNote_(sheet, rowNum, `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`);
       }
     } catch (fbImgErr) {
@@ -496,21 +502,26 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   try {
     const compose = force => rentalPageId
       ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId), force)
-      : callGeminiRewriteBDS(text, knowledgeBase);
+      : callGeminiRewriteBDS(text, knowledgeBase, force);
     let aiResult = compose(false);
-    // AI loại nhưng tin có đủ giá + loại căn. Tin thuê: bắt soạn lại. Tin bán: thường là dự án ngoài
-    // Smart City nên không ép đăng, chỉ báo email để người quyết định.
+    // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
+    // Riêng tin của người CẦN MUA thì không ép. Vẫn bị loại thì báo email để người quyết định.
     const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
-    if (suspicious && rentalPageId) aiResult = compose(true);
+    if (suspicious && (rentalPageId || !isBuyerRequest_(text))) aiResult = compose(true);
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
     }
     if (aiResult.startsWith("SKIP_NOT_BDS")) {
       sheet.getRange(rowNum, 8).setValue("IGNORED");
       appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS" +
-        (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn, có thể là dự án ngoài tab Kiến thức" : ""));
+        (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn" : ""));
       if (suspicious) notifySkippedListing_(rowNum, text);
     } else {
+      // Kho ảnh mẫu chỉ có ảnh Smart City: căn dự án khác thì đăng chữ, không ghép ảnh sai dự án
+      if (usedSampleImages && !rentalPageId && !/#VinhomesSmartCity(?![\p{L}\d])/iu.test(aiResult)) {
+        sheet.getRange(rowNum, 7).setValue("");
+        appendNote_(sheet, rowNum, "Bỏ ảnh mẫu Smart City vì căn thuộc dự án khác, chỉ đăng chữ");
+      }
       sheet.getRange(rowNum, 9).setValue(aiResult);
       if (CONFIG.AUTO_PUBLISH) {
         sheet.getRange(rowNum, 8).setValue("READY");
@@ -533,8 +544,13 @@ function looksLikeListing_(text) {
   if (t.length > 700) return false;
   const prices = t.match(/\d+([.,]\d+)?\s*(tỷ|tỉ|ty|triệu|trieu|tr)(?!\p{L})/giu) || [];
   const labeledPrice = /giá[^\n\d]{0,20}\d/u.test(t);
-  const unit = /(^|[^\p{L}\d])(\d\s*(pn|n|ngủ|phòng ngủ)|stu|studio)(?!\p{L})|\d\s*(pn|n)\s*\d|\d+([.,]\d+)?\s*m2/iu.test(t);
+  const unit = /(^|[^\p{L}\d])(\d\s*(pn|n|ngủ|phòng ngủ)|stu|studio)(?!\p{L})|\d\s*(pn|n)\s*\d|\d{2,3}([.,]\d+)?\s*m[2²]?(?![\p{L}\d])/iu.test(t);
   return (prices.length > 0 || labeledPrice) && prices.length <= 4 && unit;
+}
+
+/** Tin của người đi tìm mua (vd "cần mua 2PN tài chính 3 tỷ"), không phải tin rao bán. */
+function isBuyerRequest_(text) {
+  return /(cần|muốn|tìm|hỏi)\s+mua|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)/iu.test(String(text || ""));
 }
 
 /** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
@@ -544,7 +560,7 @@ function notifySkippedListing_(rowNum, text) {
     MailApp.sendEmail({
       to: CONFIG.NOTIFY_EMAIL,
       subject: `[Cần xem] AI không đăng tin rao ở dòng ${rowNum}`,
-      body: "AI loại tin này nhưng tin có đủ giá và loại căn. Có thể căn thuộc dự án chưa có trong tab Kiến thức.\n" +
+      body: "AI loại tin này nhưng tin có đủ giá và loại căn (có thể là tin cần mua, hoặc AI vẫn loại sau khi soạn lại).\n" +
         "Muốn đăng: ở sheet Queue, viết nội dung vào cột AI_Draft, đổi Status thành DRAFTED rồi tích Approve.\n\n" + text
     });
   } catch (e) {
@@ -564,8 +580,13 @@ function parseDriveIds_(raw) {
 /**
  * Gọi Vertex AI biên tập tin rao BĐS dựa trên dữ liệu chuẩn từ tab "Kiến thức"
  */
-function callGeminiRewriteBDS(rawText, knowledgeBase) {
-  const prompt = `Bạn là chuyên viên tư vấn bất động sản chuyển nhượng tại đại đô thị Vinhomes Smart City (Tây Mỗ, Nam Từ Liêm, Hà Nội), đại diện cho kênh "Vinhomes Smart City - Chuyển Nhượng Căn Hộ Giá Tốt Mai BĐS".
+function callGeminiRewriteBDS(rawText, knowledgeBase, forceListing) {
+  const otherHashtags = getSheetConfig_("SALE_OTHER_HASHTAGS", CONFIG.SALE_OTHER_HASHTAGS);
+  const skipRules = forceListing
+    ? "- ĐÃ XÁC NHẬN tin này rao một căn cụ thể: bắt buộc soạn bài, KHÔNG trả SKIP_NOT_BDS."
+    : `- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
+- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS`;
+  const prompt = `Bạn là chuyên viên tư vấn bất động sản chuyển nhượng căn hộ khu phía Tây Hà Nội, chuyên Vinhomes Smart City (Tây Mỗ, Nam Từ Liêm, Hà Nội) và nhận cả căn hộ dự án khác, đại diện cho kênh "Vinhomes Smart City - Chuyển Nhượng Căn Hộ Giá Tốt Mai BĐS".
 
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ được sử dụng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] và kiến thức chuẩn trong [CƠ SỞ KIẾN THỨC DỰ ÁN] dưới đây để viết bài.
@@ -580,8 +601,12 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA LIÊN HỆ CŨ: Xóa sạch tên và SĐT của môi giới gốc trong tin nhắn.
 
 NHIỆM VỤ:
-- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
-- Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS
+${skipRules}
+- Căn thuộc dự án KHÁC Vinhomes Smart City (vd Thăng Long Victory, Thăng Long Capital) hoặc không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] VẪN LÀ tin rao hợp lệ: phải soạn bài, KHÔNG được loại vì lý do này. Với căn dự án khác:
+  + Tiêu đề và dòng 🏢 ghi tên dự án, tòa đúng như tin gốc (chỉ sửa lỗi chính tả hiển nhiên). Dòng 🏢 đổi nhãn thành "Dự án:", chỉ ghi vị trí nếu tin gốc có nêu.
+  + KHÔNG lấy vị trí, phân khu, tiện ích từ [CƠ SỞ KIẾN THỨC DỰ ÁN], KHÔNG viết căn này thuộc Vinhomes Smart City.
+  + Thay dòng hashtag cuối bài bằng: ${otherHashtags}
+- Tin không ghi tên dự án thì coi là căn ở Vinhomes Smart City; mã tòa không có trong cơ sở kiến thức thì giữ nguyên như tin gốc, không tự suy ra phân khu.
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 
 🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU BẬT MÃ TÒA, LOẠI CĂN VÀ ĐIỂM MẠNH GIÁ/TÌNH TRẠNG]
