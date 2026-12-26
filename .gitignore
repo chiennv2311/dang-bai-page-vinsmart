@@ -31,3 +31,4 @@ bridge/secrets.json
 bridge/session.json
 bridge/session.json.*
 bridge/qr.png
+bridge/backfill-sent.json
