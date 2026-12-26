@@ -78,3 +78,8 @@ cd ~/zalo-backfill && node backfill.mjs --nhom=<id>,<id> --tu="2026-12-25 00:00"
 
 Gửi thật (tự đăng lên page): thêm `--gui`, và `--den="YYYY-MM-DD HH:mm"` = ngay trước tin đầu tiên của nhóm đó
 trong sheet `Queue`, để không đăng trùng tin mà cầu nối đã nhận. Chạy lại không gửi trùng (`backfill-sent.json`).
+
+Vào VM từ Cloud Shell (VM chỉ có IPv6 nên phải đi qua IAP): `gcloud compute ssh zalo-bridge --project=<project> --zone=us-central1-c --tunnel-through-iap`.
+
+Gửi xong nhớ đối chiếu sheet `Queue`. Tin nào sót (không có dòng nào trong `Queue`) thì gửi lại riêng tin đó:
+thêm `--chua="<đoạn chữ có trong tin>,<...>" --gui-lai`.

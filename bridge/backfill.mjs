@@ -5,6 +5,8 @@
 // Không mở websocket nên không đá phiên của cầu nối đang chạy. Cần zca-js >= 2.4.0 (xem README).
 //
 //   node backfill.mjs --nhom=<id>,<id> --tu="2026-12-25 00:00" [--den="2026-12-26 13:00"] [--gui]
+//
+// Gửi lại đúng vài tin bị sót (đã kiểm tra trong Queue là CHƯA có): thêm --chua="STT- 3695,STT- 3697" --gui-lai
 
 import fs from "fs";
 import path from "path";
@@ -121,6 +123,9 @@ async function main() {
   const from = parseVnTime(args.tu, "tu");
   const to = args.den ? parseVnTime(args.den, "den") : Date.now();
   const send = args.gui === true;
+  const only = String(args.chua || "").split(",").map(s => s.trim()).filter(Boolean);
+  const resend = args["gui-lai"] === true; // bỏ qua sổ backfill-sent.json, chỉ cho phép kèm --chua
+  if (resend && !only.length) throw new Error("--gui-lai phải đi kèm --chua để không đăng trùng cả loạt");
 
   const readJson = f => JSON.parse(fs.readFileSync(f, "utf8"));
   const secrets = readJson(path.join(BRIDGE_DIR, "secrets.json"));
@@ -136,14 +141,15 @@ async function main() {
     console.log(`\n=== Nhóm ${groupId}: ${fmt(from)} -> ${fmt(to)}`);
     let messages;
     try {
-      messages = (await fetchHistory(api, groupId, from, to)).filter(m => !sent.has(m.msgId));
+      messages = (await fetchHistory(api, groupId, from, to)).filter(m => resend || !sent.has(m.msgId));
     } catch (err) {
       failures++;
       console.log("  LỖI đọc lịch sử:", err.message);
       continue;
     }
-    const bursts = toBursts(messages);
-    console.log(`  ${messages.length} tin nhắn, ${bursts.length} cụm`);
+    const bursts = toBursts(messages)
+      .filter(b => !only.length || only.some(k => b.some(m => m.text.includes(k))));
+    console.log(`  ${bursts.flat().length} tin nhắn, ${bursts.length} cụm`);
 
     for (const [i, burst] of bursts.entries()) {
       const text = burst.map(m => m.text).filter(Boolean).join(" / ").replace(/\s+/g, " ");
