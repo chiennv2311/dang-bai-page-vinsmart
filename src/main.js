@@ -597,6 +597,8 @@ NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ được sử dụng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] và kiến thức chuẩn trong [CƠ SỞ KIẾN THỨC DỰ ÁN] dưới đây để viết bài.
 2. TUYỆT ĐỐI KHÔNG tự ý bịa đặt, suy diễn hoặc gán ghép sai phân khu, sai chủ đầu tư, sai vị trí hoặc tiện ích không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] (Ví dụ: Sola Park là Imperia Smart City giai đoạn 2 của MIK Group gần cổng số 1 Đại lộ Thăng Long, tuyệt đối không nhầm sang phân khu khác).
 3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
+4. Mã tòa, mã căn, loại sổ (sổ hồng, sổ đỏ, HĐMB) ở tiêu đề và thân bài phải đúng như tin gốc. KHÔNG tự suy mã tòa từ tên phân khu (vd tin gốc ghi "Sakura" thì không được viết "SA1"); tin gốc chỉ ghi "Sổ" thì viết "sẵn sổ", không đổi thành sổ đỏ hay sổ hồng. Không thêm bất kỳ chi tiết nào tin gốc không có.
+5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (bao phí, phí dịch vụ, miễn phí dịch vụ, phí sang tên...).
 
 QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng dấu sao (*), hai dấu sao (**), dấu gạch dưới (_), dấu ngã (~) hay dấu gạch đầu dòng (-).
@@ -736,6 +738,8 @@ NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
 2. TUYỆT ĐỐI KHÔNG bịa số tầng, hướng, diện tích, giá, thời hạn thuê, tiền cọc, phí dịch vụ nếu tin gốc không nêu.
 3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
+4. Tên tòa, mã căn ở tiêu đề và thân bài phải đúng như tin gốc (vd "i2", "toà D"): KHÔNG tự thêm hay suy ra mã tòa, mã căn; không thêm bất kỳ chi tiết nào tin gốc không có. "mpdv" là miễn phí dịch vụ.
+5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (miễn phí dịch vụ, phí dịch vụ, phí gửi xe...): tòa ghi ở dòng 🏢, điều kiện phí ghi ở dòng 💰 hoặc 📄.
 
 QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: không dùng *, **, _, ~ hay gạch đầu dòng (-).
