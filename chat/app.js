@@ -46,8 +46,21 @@
       document.head.appendChild(s);
     });
   }
+  // Đã bấm "Thoát" thì trang bỏ qua phiên Facebook (không đăng xuất khỏi facebook.com)
+  const fbOff = () => localStorage.getItem("mhc_nofb") === "1";
   function setAuth(r) {
-    state.fbToken = r && r.status === "connected" && r.authResponse ? r.authResponse.accessToken : "";
+    state.fbToken = !fbOff() && r && r.status === "connected" && r.authResponse ? r.authResponse.accessToken : "";
+  }
+  function useFacebook() {
+    localStorage.removeItem("mhc_nofb");
+    if (DEMO) { Demo.loggedIn = true; state.fbToken = "EAAdemo"; return refreshAll(); }
+    if (!window.FB) return toast("Chưa tải được Facebook.", true);
+    FB.getLoginStatus(r => {
+      setAuth(r);
+      if (!state.fbToken && CFG.FB_LOGIN_CONFIG_ID) return login();
+      if (!state.fbToken) toast("Trình duyệt này chưa đăng nhập Facebook với app của trang. Hãy dùng mật khẩu page.", true);
+      refreshAll();
+    }, true);
   }
   function login() {
     if (DEMO) { Demo.loggedIn = true; state.fbToken = "EAAdemo"; return refreshAll(); }
@@ -60,9 +73,10 @@
   }
   function logout() {
     state.pins = {}; savePins();
-    if (DEMO) { Demo.loggedIn = false; state.fbToken = ""; return refreshAll(); }
-    if (window.FB && state.fbToken) FB.logout(() => { state.fbToken = ""; refreshAll(); });
-    else refreshAll();
+    localStorage.setItem("mhc_nofb", "1");
+    state.fbToken = ""; state.user = null;
+    if (DEMO) Demo.loggedIn = false;
+    refreshAll();
   }
 
   // ---------- Vẽ giao diện ----------
@@ -89,15 +103,16 @@
     const w = $("who");
     if (state.user) {
       w.innerHTML = `<span>Đang dùng Facebook: <b>${esc(state.user.name)}</b></span>` +
-        `<button class="ghost" id="btnMore">Thêm page</button><button class="ghost" id="btnOut">Đăng xuất</button>`;
+        (CFG.FB_LOGIN_CONFIG_ID ? `<button class="ghost" id="btnMore">Thêm page</button>` : "") +
+        `<button class="ghost" id="btnOut" title="Thoát khỏi trang chat trên trình duyệt này, không đăng xuất Facebook">Thoát</button>`;
       $("btnOut").onclick = logout;
-      $("btnMore").onclick = login;
+      if ($("btnMore")) $("btnMore").onclick = login;
     } else {
       const n = Object.keys(state.pins).length;
       w.innerHTML = (n ? `<span>Đã mở ${n} page trên trình duyệt này</span><button class="ghost" id="btnOut">Thoát</button>` : "") +
-        (fbReady() ? `<button id="btnIn">Đăng nhập Facebook</button>` : "");
+        (window.FB || DEMO ? `<button id="btnIn">Dùng Facebook</button>` : "");
       if ($("btnOut")) $("btnOut").onclick = logout;
-      if ($("btnIn")) $("btnIn").onclick = login;
+      if ($("btnIn")) $("btnIn").onclick = useFacebook;
     }
   }
 
