@@ -5,7 +5,7 @@
 // Danh sách dự án: sheet CONFIG khoá PROJECT_ALIASES ghi đè được, dạng "Tên dự án=bí danh 1|bí danh 2; Tên khác=..."
 
 const PROJECT_ALIASES_DEFAULT =
-  "Vinhomes Smart City=vinhomes smart city|smart city|vsc|imperia smart city|sola park|masteri west heights|lumiere evergreen|the canopy;" +
+  "Vinhomes Smart City=vinhomes smart city|smart city|smartcity|vsc|imperia smart city|sola park|solapark|masteri west heights|lumiere evergreen|the canopy;" +
   "Lumi Hà Nội=lumi;" +
   "Thăng Long Victory=thang long victory|tlv;" +
   "Thăng Long Capital=thang long capital;" +
