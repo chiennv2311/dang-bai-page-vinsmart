@@ -300,6 +300,11 @@ function runAutomationPipeline(lockWaitMs) {
       Logger.log("Lỗi tạo sheet báo cáo: " + reportErr.message); // không chặn việc đăng bài
     }
     publishApprovedPostsToFacebook();
+    try {
+      maybeSendDailyReport_(); // email báo cáo đăng bài hằng ngày (giờ và người nhận ở sheet BAO_CAO)
+    } catch (dailyErr) {
+      Logger.log("Lỗi gửi email báo cáo ngày: " + dailyErr.message);
+    }
   } catch (e) {
     // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
     if (isTransientGoogleError_(e)) {
