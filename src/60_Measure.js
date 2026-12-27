@@ -46,7 +46,12 @@ function logPublishEvent_(ev) {
   try {
     ensurePublishReport_();
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PUBLISH_LOG_SHEET_NAME);
-    sh.appendRow(toLogRow_(ev));
+    const row = toLogRow_(ev);
+    // appendRow đọc giá trị như người gõ: Page_ID 15 chữ số bị đổi thành số, công thức BAO_CAO không khớp.
+    // Dấu ' ở đầu giữ nguyên dạng chữ.
+    row[1] = row[1] ? "'" + row[1] : "";
+    row[5] = row[5] ? "'" + row[5] : "";
+    sh.appendRow(row);
   } catch (e) {
     Logger.log("Không ghi được nhật ký đăng bài: " + e.message);
   }
@@ -166,7 +171,7 @@ function buildReportSheet_(ss) {
   const month = `(${L}!$A$2:$A>=EOMONTH(TODAY(),-1)+1)*(${L}!$A$2:$A<EOMONTH(TODAY(),0)+1)`;
   const ok = `(${L}!$E$2:$E="${LOG_OK}")`;
   const fail = `(${L}!$E$2:$E="${LOG_FAIL}")`;
-  const byPage = cond => `=BYROW(A7:A30,LAMBDA(id,IF(id="","",SUMPRODUCT((${L}!$B$2:$B=id)*${cond}))))`;
+  const byPage = cond => `=BYROW(A7:A30,LAMBDA(id,IF(id="","",SUMPRODUCT((TO_TEXT(${L}!$B$2:$B)=TO_TEXT(id))*${cond}))))`;
 
   sh.getRange("A1").setValue("BÁO CÁO ĐĂNG BÀI THEO TRANG ĐÍCH").setFontWeight("bold").setFontSize(14);
   sh.getRange("A2").setFormula(fx(`="Hôm nay "&TEXT(TODAY(),"dd/mm/yyyy")&" · Tháng "&TEXT(TODAY(),"mm/yyyy")`));
@@ -188,9 +193,11 @@ function buildReportSheet_(ss) {
   sh.getRange("E7").setFormula(fx(byPage(`${fail}*${today}`)));
   sh.getRange("F7").setFormula(fx(byPage(`${ok}*${month}`)));
   sh.getRange("G7").setFormula(fx(byPage(`${fail}*${month}`)));
+  sh.getRange("B31").setValue("Khác / không rõ page (tổng trừ các page trên)").setFontStyle("italic");
+  sh.getRange("D31:G31").setFormulas([["=D5-SUM(D7:D30)", "=E5-SUM(E7:E30)", "=F5-SUM(F7:F30)", "=G5-SUM(G7:G30)"]]);
   sh.getRange("A32").setValue("Thành công: mỗi bài lên 1 page tính 1. Thất bại: bài đã tự thử lại 3 lần vẫn không lên page đó " +
     "(có email báo lỗi). Chi tiết từng lần đăng ở sheet " + L + ".").setFontStyle("italic");
   sh.setFrozenRows(6);
   [150, 380, 80, 150, 140, 160, 150].forEach((w, i) => sh.setColumnWidth(i + 1, w));
-  sh.getRange("D4:G30").setHorizontalAlignment("center");
+  sh.getRange("D4:G31").setHorizontalAlignment("center");
 }
