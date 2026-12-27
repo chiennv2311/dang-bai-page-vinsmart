@@ -32,6 +32,7 @@ function getPublishLogSheet_(ss) {
   let sh = ss.getSheetByName(PUBLISH_LOG_SHEET_NAME);
   if (sh) return sh;
   sh = ss.insertSheet(PUBLISH_LOG_SHEET_NAME, ss.getNumSheets());
+  sh.getRange("A:A").setNumberFormat("dd/MM/yyyy HH:mm");
   sh.getRange("B:B").setNumberFormat("@"); // Page_ID dài: để dạng số sẽ bị làm tròn
   sh.getRange("F:F").setNumberFormat("@");
   sh.getRange(1, 1, 1, PUBLISH_LOG_HEADERS.length).setValues([PUBLISH_LOG_HEADERS]).setFontWeight("bold");
@@ -151,9 +152,15 @@ function parseSuccessTime_(note) {
 /**
  * Sheet BAO_CAO: toàn bộ là công thức, tự cập nhật khi nhật ký có dòng mới, danh sách page lấy từ sheet PAGE.
  * Page_ID so khớp kiểu chữ (không dùng COUNTIFS vì ID dài bị đổi sang số và làm tròn).
+ * File để ngôn ngữ Việt Nam thì công thức phải ngăn tham số bằng ";" (dấu "," báo lỗi cú pháp): thử trước rồi đổi.
  */
 function buildReportSheet_(ss) {
   const sh = ss.insertSheet(REPORT_SHEET_NAME, 0);
+  const probe = sh.getRange("A1").setFormula("=SUM(1,1)");
+  SpreadsheetApp.flush();
+  const sep = probe.getValue() === 2 ? "," : ";";
+  probe.clearContent();
+  const fx = f => sep === "," ? f : f.replace(/,/g, sep); // công thức dưới đây không có dấu "," trong chuỗi
   const L = PUBLISH_LOG_SHEET_NAME;
   const today = `(${L}!$A$2:$A>=TODAY())*(${L}!$A$2:$A<TODAY()+1)`;
   const month = `(${L}!$A$2:$A>=EOMONTH(TODAY(),-1)+1)*(${L}!$A$2:$A<EOMONTH(TODAY(),0)+1)`;
@@ -162,7 +169,7 @@ function buildReportSheet_(ss) {
   const byPage = cond => `=BYROW(A7:A30,LAMBDA(id,IF(id="","",SUMPRODUCT((${L}!$B$2:$B=id)*${cond}))))`;
 
   sh.getRange("A1").setValue("BÁO CÁO ĐĂNG BÀI THEO TRANG ĐÍCH").setFontWeight("bold").setFontSize(14);
-  sh.getRange("A2").setFormula(`="Hôm nay "&TEXT(TODAY(),"dd/mm/yyyy")&" · Tháng "&TEXT(TODAY(),"mm/yyyy")`);
+  sh.getRange("A2").setFormula(fx(`="Hôm nay "&TEXT(TODAY(),"dd/mm/yyyy")&" · Tháng "&TEXT(TODAY(),"mm/yyyy")`));
   sh.getRange("D4:G4").setValues([["Hôm nay: thành công", "Hôm nay: thất bại",
     "Tháng này: thành công", "Tháng này: thất bại"]]).setFontWeight("bold");
   sh.getRange("B5").setValue("TỔNG TẤT CẢ PAGE").setFontWeight("bold");
@@ -170,17 +177,17 @@ function buildReportSheet_(ss) {
   sh.getRange("D5:G5").setFormulas([[
     `=SUMPRODUCT(${ok}*${today})`, `=SUMPRODUCT(${fail}*${today})`,
     `=SUMPRODUCT(${ok}*${month})`, `=SUMPRODUCT(${fail}*${month})`
-  ]]);
+  ].map(fx)]);
   sh.getRange("A6:G6").setValues([["Page_ID", "Trang đích", "Loại tin", "Hôm nay: thành công", "Hôm nay: thất bại",
     "Tháng này: thành công", "Tháng này: thất bại"]]).setFontWeight("bold").setBackground("#e8f0fe");
   sh.getRange("A7:A30").setNumberFormat("@");
-  sh.getRange("A7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!A2:A31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
-  sh.getRange("B7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!B2:B31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
-  sh.getRange("C7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!C2:C31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
-  sh.getRange("D7").setFormula(byPage(`${ok}*${today}`));
-  sh.getRange("E7").setFormula(byPage(`${fail}*${today}`));
-  sh.getRange("F7").setFormula(byPage(`${ok}*${month}`));
-  sh.getRange("G7").setFormula(byPage(`${fail}*${month}`));
+  sh.getRange("A7").setFormula(fx(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!A2:A31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`));
+  sh.getRange("B7").setFormula(fx(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!B2:B31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`));
+  sh.getRange("C7").setFormula(fx(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!C2:C31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`));
+  sh.getRange("D7").setFormula(fx(byPage(`${ok}*${today}`)));
+  sh.getRange("E7").setFormula(fx(byPage(`${fail}*${today}`)));
+  sh.getRange("F7").setFormula(fx(byPage(`${ok}*${month}`)));
+  sh.getRange("G7").setFormula(fx(byPage(`${fail}*${month}`)));
   sh.getRange("A32").setValue("Thành công: mỗi bài lên 1 page tính 1. Thất bại: bài đã tự thử lại 3 lần vẫn không lên page đó " +
     "(có email báo lỗi). Chi tiết từng lần đăng ở sheet " + L + ".").setFontStyle("italic");
   sh.setFrozenRows(6);
