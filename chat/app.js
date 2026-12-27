@@ -132,6 +132,7 @@
       setHtml(ul, `<li class="empty" style="display:block"><b>Không đọc được inbox</b>${esc(page.error)}</li>`);
       return;
     }
+    if (!state.threads) { setHtml(ul, `<li class="empty">Đang tải danh sách khách...</li>`); return; }
     const q = $("search").value.trim().toLowerCase();
     const list = state.threads.filter(t => !q || (t.name + " " + t.snippet).toLowerCase().includes(q));
     setHtml(ul, list.map(t => `<li data-id="${esc(t.id)}" class="${t.id === state.threadId ? "active" : ""} ${t.waiting ? "wait" : ""}">
@@ -221,8 +222,10 @@
       if (state.threadId) state.thread = state.threads.find(t => t.id === state.threadId) || state.thread;
       renderThreads();
     } catch (e) {
-      if (e.code === "LOGIN") { page.status = "login"; renderPages(); renderThreads(); }
+      if (page.id === state.pageId && !state.threads) state.threads = [];
+      if (e.code === "LOGIN") page.status = "login";
       else toast(e.message, true);
+      renderPages(); renderThreads();
     }
   }
 
@@ -239,7 +242,7 @@
 
   function selectPage(id) {
     if (id === state.pageId) return;
-    state.pageId = id; state.threadId = ""; state.thread = null; state.conv = null; state.threads = [];
+    state.pageId = id; state.threadId = ""; state.thread = null; state.conv = null; state.threads = null;
     $("search").value = "";
     renderPages(); renderThreads(); renderChat();
     loadThreads(false);
