@@ -30,7 +30,7 @@ button.icon { border: 0; background: none; font-size: 18px; padding: 0 6px; colo
   box-shadow: 0 1px 2px rgba(0,0,0,.08); overflow: hidden; }
 .col-head { flex: none; padding: 12px 14px 8px; font-weight: 700; font-size: 15px; display: flex;
   justify-content: space-between; align-items: center; }
-.list { list-style: none; margin: 0; padding: 0 6px 6px; overflow-y: auto; flex: 1; min-height: 0; }
+.list { list-style: none; margin: 0; padding: 0 6px 6px; overflow-y: auto; overflow-x: hidden; flex: 1; min-height: 0; }
 .list li { border-radius: 8px; padding: 9px 10px; cursor: pointer; display: flex; gap: 10px; align-items: center; }
 .list li:hover { background: var(--bg); }
 .list li.active { background: var(--fb-soft); }
@@ -53,11 +53,11 @@ button.icon { border: 0; background: none; font-size: 18px; padding: 0 6px; colo
 .search input { width: 100%; border: 0; background: var(--bg); border-radius: 18px; padding: 8px 14px; font: inherit; outline: none; }
 .avatar { flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff;
   font-weight: 700; font-size: 15px; }
-.tinfo { flex: 1; min-width: 0; }
+.tinfo { flex: 1; min-width: 0; display: block; }
 .tinfo .row1 { display: flex; justify-content: space-between; gap: 6px; }
-.tinfo .tname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tinfo .tname { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tinfo .ttime { flex: none; font-size: 12px; color: var(--muted); }
-.tinfo .snip { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tinfo .snip { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .threads li.wait .tname, .threads li.wait .snip { font-weight: 700; color: var(--text); }
 .threads li.wait .ttime { color: var(--fb); font-weight: 700; }
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--fb); }

@@ -102,6 +102,7 @@
       let right = "";
       if (p.status === "ok") right = `<span class="badge ${p.pending ? "" : "zero"}">${p.pending}</span>`;
       else if (p.status === "login") right = `<span class="tag">Đăng nhập</span>`;
+      else if (p.status === "wait") right = `<span class="tag grey">...</span>`;
       else if (p.status === "no_token") right = `<span class="tag grey">Chưa có token</span>`;
       else right = `<span class="tag grey" title="${esc(p.error)}">Lỗi</span>`;
       return `<li data-id="${esc(p.id)}" class="${p.id === state.pageId ? "active" : ""} ${off ? "off" : ""}" title="${esc(p.name)}">
@@ -115,6 +116,7 @@
     const page = state.pages.find(p => p.id === state.pageId);
     $("threadTitle").textContent = page ? "Khách nhắn tin" : "Khách nhắn tin";
     if (!page) { setHtml(ul, `<li class="empty">Chọn một fanpage bên trái.</li>`); return; }
+    if (page.status === "wait") { setHtml(ul, `<li class="empty">Đang kiểm tra đăng nhập Facebook...</li>`); return; }
     if (page.status === "login") {
       setHtml(ul, `<li class="empty" style="display:block"><b>Chưa đăng nhập page này</b>
         Đăng nhập Facebook bằng tài khoản đang quản lý page <i>${esc(page.name)}</i>.
@@ -349,7 +351,7 @@
     try {
       const cfg = await api("config");
       state.appId = state.appId || cfg.appId;
-      state.pages = cfg.pages.map(p => Object.assign({ status: "login", pending: 0 }, p));
+      state.pages = cfg.pages.map(p => Object.assign({ status: "wait", pending: 0 }, p));
       renderPages();
     } catch (e) { toast(e.message, true); }
     if (!DEMO && !state.appId) toast("Chưa có App ID Facebook (Script Property CHAT_FB_APP_ID).", true);
