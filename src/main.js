@@ -283,6 +283,8 @@ function doPost(e) {
 function runAutomationPipeline(lockWaitMs) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(typeof lockWaitMs === "number" ? lockWaitMs : 5000)) return;
+  // Apps Script dừng ở 6 phút: quá 4,5 phút thì không nhận việc mới, lượt sau (1 phút) làm tiếp
+  PIPELINE_DEADLINE_ = Date.now() + 270000;
 
   try {
     try {
@@ -298,9 +300,29 @@ function runAutomationPipeline(lockWaitMs) {
       Logger.log("Lỗi tạo sheet báo cáo: " + reportErr.message); // không chặn việc đăng bài
     }
     publishApprovedPostsToFacebook();
+  } catch (e) {
+    // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
+    if (isTransientGoogleError_(e)) {
+      Logger.log("Lỗi tạm của Google, để lượt sau chạy lại: " + e.message);
+      return;
+    }
+    throw e;
   } finally {
     lock.releaseLock();
   }
+}
+
+let PIPELINE_DEADLINE_ = 0;
+
+/** Đã gần hết 6 phút cho phép của 1 lượt chạy: dừng nhận việc mới, để lượt sau làm tiếp. */
+function outOfTime_() {
+  return PIPELINE_DEADLINE_ > 0 && Date.now() > PIPELINE_DEADLINE_;
+}
+
+/** Lỗi tạm thời của Google (máy chủ bận, quá tải): chạy lại lượt sau là được. */
+function isTransientGoogleError_(e) {
+  return /server error occurred|service invoked too many times|temporarily unavailable|backend error|internal error|address unavailable|timed out|try again/i
+    .test(String(e && e.message || e));
 }
 
 /**
@@ -338,6 +360,7 @@ function processNewMessagesWithAI() {
   let knowledgeBase = null;
 
   for (const key in clusters) {
+    if (outOfTime_()) break; // để lượt sau soạn tiếp
     const items = clusters[key];
     const lastMsgTime = Math.max(...items.map(it => it.timestamp));
     if (now - lastMsgTime < waitMs) {
@@ -506,7 +529,8 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
 
   try {
     const compose = force => rentalPageId
-      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId), force)
+      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup,
+          detectRentalProject_(text, groupId) || getRentalGroupProject_(groupId), force)
       : callGeminiRewriteBDS(text, knowledgeBase, force);
     let aiResult = compose(false);
     // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
@@ -613,6 +637,7 @@ ${skipRules}
   + Tiêu đề và dòng 🏢 ghi tên dự án, tòa đúng như tin gốc (chỉ sửa lỗi chính tả hiển nhiên). Dòng 🏢 đổi nhãn thành "Dự án:", chỉ ghi vị trí nếu tin gốc có nêu.
   + KHÔNG lấy vị trí, phân khu, tiện ích từ [CƠ SỞ KIẾN THỨC DỰ ÁN], KHÔNG viết căn này thuộc Vinhomes Smart City.
   + Thay dòng hashtag cuối bài bằng: ${otherHashtags}
+- Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy).
 - Tin không ghi tên dự án thì coi là căn ở Vinhomes Smart City; mã tòa không có trong cơ sở kiến thức thì giữ nguyên như tin gốc, không tự suy ra phân khu.
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 
@@ -749,6 +774,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
+- Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy). Tin có các tòa này là tin cho thuê căn hộ Vinhomes Smart City hợp lệ, phải soạn bài, không ghi Lumi Hà Nội.
 ${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}${skipRules}
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
@@ -805,6 +831,7 @@ function publishApprovedPostsToFacebook() {
   const values = range.getValues();
 
   for (let i = 0; i < values.length; i++) {
+    if (outOfTime_()) break; // để lượt sau đăng tiếp
     const rowNum = i + 2;
     const status = String(values[i][7] || "").trim();      // H: Status
     const draftText = String(values[i][8] || "").trim();   // I: AI_Draft
@@ -825,7 +852,9 @@ function publishApprovedPostsToFacebook() {
     if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
     const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
-    const route = getPageTargets_(isRentalPage ? "THUE" : "BAN", groupIdRaw);
+    const route = isRentalPage
+      ? getRentalTargets_(groupIdRaw, detectRentalProject_(String(values[i][4] || ""), groupIdRaw))
+      : getPageTargets_("BAN", groupIdRaw);
     const targets = route.targets;
 
     // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note)
@@ -980,10 +1009,18 @@ function onEditTrigger(e) {
 
   try {
     publishApprovedPostsToFacebook();
+  } catch (e) {
+    // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
+    if (isTransientGoogleError_(e)) {
+      Logger.log("Lỗi tạm của Google, để lượt sau chạy lại: " + e.message);
+      return;
+    }
+    throw e;
   } finally {
     lock.releaseLock();
   }
 }
+
 
 /**
  * Gửi email báo lỗi đăng bài (chỉ gửi khi đã thử hết lượt mà vẫn lỗi). Đăng thành công không gửi email.
