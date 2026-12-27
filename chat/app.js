@@ -47,8 +47,11 @@
   function login() {
     if (DEMO) { Demo.loggedIn = true; state.fbToken = "EAAdemo"; return refreshAll(); }
     if (!window.FB) return toast("Chưa tải được Facebook Login. Kiểm tra App ID và tên miền trong app Meta.", true);
-    FB.login(r => { setAuth(r); refreshAll(); },
-      { scope: "pages_show_list", auth_type: "rerequest", return_scopes: true });
+    // App loại Business dùng "Facebook Login for Business": quyền lấy theo cấu hình (config_id), không theo scope
+    const opt = CFG.FB_LOGIN_CONFIG_ID
+      ? { config_id: CFG.FB_LOGIN_CONFIG_ID, auth_type: "rerequest" }
+      : { scope: "pages_show_list", auth_type: "rerequest", return_scopes: true };
+    FB.login(r => { setAuth(r); refreshAll(); }, opt);
   }
   function logout() {
     if (DEMO) { Demo.loggedIn = false; state.fbToken = ""; return refreshAll(); }
