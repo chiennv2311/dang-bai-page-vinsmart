@@ -311,6 +311,21 @@ function sendDailyReport_(recipients, now, isTest) {
     ? `<p style="margin:18px 0 6px;font-weight:bold;">Bài đăng lỗi hôm nay</p><ul style="margin:0;padding-left:20px;">` +
       s.failsToday.map(f => `<li>${esc(f.page)} (dòng ${esc(f.row)} sheet Queue): ${esc(f.detail.slice(0, 200))}</li>`).join("") + "</ul>"
     : "";
+  const sources = getSourceRowsForReport_(now);
+  const srcRows = sources.map(r => {
+    const color = r.level === 0 ? "#fdecea" : r.level === 1 ? "#fff4e5" : "";
+    return `<tr${color ? ` style="background:${color};"` : ""}>` + td(esc(r.name) + (r.on ? "" : " (đang tắt)")) +
+      td(typeLabel(r.type), "text-align:center;") + num(r.today) + num(r.total) +
+      td(r.lastStr, "text-align:center;") + td(esc(r.status)) + "</tr>";
+  }).join("");
+  const srcTable = sources.length
+    ? `<p style="margin:22px 0 6px;font-weight:bold;">Số tin đăng theo nguồn</p>
+<p style="margin:0 0 8px;color:#555;font-size:13px;">Mỗi tin tính 1 dù lên nhiều page. Nguồn chưa có tin hoặc im từ 3 ngày xếp lên đầu.</p>
+<table style="border-collapse:collapse;width:100%;font-size:14px;">
+<tr>${th("Nguồn")}${th("Loại tin")}${th("Hôm nay")}${th("Từ trước đến nay")}${th("Lần đăng cuối")}${th("Tình trạng")}</tr>
+${srcRows}
+</table>`
+    : "";
   const sheetUrl = SpreadsheetApp.getActiveSpreadsheet().getUrl();
 
   const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:760px;">
@@ -319,8 +334,8 @@ function sendDailyReport_(recipients, now, isTest) {
 <table style="border-collapse:collapse;width:100%;font-size:14px;">
 <tr>${th("Trang đích")}${th("Loại tin")}${th("Hôm nay: thành công")}${th("Hôm nay: lỗi")}${th("Tháng này: thành công")}${th("Tháng này: lỗi")}</tr>
 ${bodyRows}${totalRow}
-</table>${fails}
-<p style="margin:18px 0 0;color:#777;font-size:13px;">Mỗi bài lên 1 page tính 1. Bài lỗi là bài đã tự thử lại 3 lần vẫn không lên page đó.
+</table>${fails}${srcTable}
+<p style="margin:18px 0 0;color:#777;font-size:13px;">Bảng trang đích: mỗi bài lên 1 page tính 1. Bài lỗi là bài đã tự thử lại 3 lần vẫn không lên page đó.
 Số liệu tính đến ${Utilities.formatDate(now, tz, "HH:mm")} ngày ${dateStr}. <a href="${sheetUrl}">Xem sheet quản lý</a>.</p>
 </div>`;
 
@@ -408,4 +423,42 @@ function refreshSourceStats_() {
   });
   src.getRange(2, SOURCE_STATS_COL, out.length, SOURCE_STATS_HEADERS.length).setValues(out);
   src.getRange(2, SOURCE_STATS_COL + 2, out.length, 1).setNumberFormat("dd/MM/yyyy HH:mm");
+}
+
+/**
+ * Bảng nguồn cho email báo cáo ngày: tính lại cột G:I sheet NGUON rồi đọc ra, xếp nguồn có vấn đề lên đầu.
+ * level 0 = chưa có tin nào, 1 = im từ 3 ngày, 2 = hôm nay chưa có tin, 3 = đang chạy.
+ */
+function getSourceRowsForReport_(now) {
+  try {
+    refreshSourceStats_();
+  } catch (e) {
+    Logger.log("Không tính lại được số tin theo nguồn: " + e.message);
+  }
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SOURCE_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const tz = "Asia/Ho_Chi_Minh";
+  const dayMs = 24 * 3600 * 1000;
+  const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 9).getValues()
+    .filter(r => String(r[0] || "").trim())
+    .map(r => {
+      const last = r[8] instanceof Date ? r[8] : null;
+      const total = Number(r[7]) || 0;
+      const today = Number(r[6]) || 0;
+      const lastDay = last ? new Date(last.getFullYear(), last.getMonth(), last.getDate()) : null;
+      const idleDays = lastDay ? Math.round((today0 - lastDay) / dayMs) : null;
+      let level, status;
+      if (!total) { level = 0; status = "Chưa có tin nào"; }
+      else if (idleDays >= 3) { level = 1; status = `Im ${idleDays} ngày`; }
+      else if (!today) { level = 2; status = "Hôm nay chưa có tin"; }
+      else { level = 3; status = "Đang chạy"; }
+      return {
+        name: String(r[1] || r[0]), type: String(r[2] || "").toUpperCase(),
+        on: r[3] === true || String(r[3]).toUpperCase() === "TRUE",
+        today: today, total: total, level: level, status: status, last: last,
+        lastStr: last ? Utilities.formatDate(last, tz, "dd/MM/yyyy") : "chưa có"
+      };
+    })
+    .sort((a, b) => a.level - b.level || (a.last ? a.last.getTime() : 0) - (b.last ? b.last.getTime() : 0) || b.total - a.total);
 }
