@@ -18,7 +18,9 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
     contents: [{
       "role": "user",
       "parts": [{ "text": prompt }]
-    }]
+    }],
+    // Soạn tin BĐS không cần "suy nghĩ": tắt để không bị tính tiền token suy nghĩ (27/12/2026, theo lời anh Chiến)
+    generationConfig: { thinkingConfig: { thinkingBudget: 0 } }
   };
 
   const options = {
@@ -39,6 +41,11 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
       let response = UrlFetchApp.fetch(url, options);
       if (response.getResponseCode() === 400 && body.labels && /label/i.test(response.getContentText())) {
         delete body.labels;                       // Vertex không nhận nhãn → gửi lại không nhãn
+        options.payload = JSON.stringify(body);
+        response = UrlFetchApp.fetch(url, options);
+      }
+      if (response.getResponseCode() === 400 && body.generationConfig && /thinking/i.test(response.getContentText())) {
+        delete body.generationConfig;             // model không cho tắt suy nghĩ → gửi lại như cũ
         options.payload = JSON.stringify(body);
         response = UrlFetchApp.fetch(url, options);
       }
