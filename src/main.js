@@ -543,6 +543,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     } else {
       // Cuối bài luôn có hashtag loại căn + dự án (vd #2pnvinhomessmartcity); không xác định được thì bỏ qua
       const project = detectListingProject_(aiResult, text, !!rentalPageId, groupId);
+      aiResult = movePriceUnderTitle_(aiResult); // giá ngay dưới tiêu đề
       aiResult = appendUnitProjectHashtag_(aiResult, text, project);
       sheet.getRange(rowNum, 9).setValue(aiResult);
       if (CONFIG.AUTO_PUBLISH) {
@@ -635,11 +636,11 @@ ${skipRules}
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 
 🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU BẬT MÃ TÒA, LOẠI CĂN VÀ ĐIỂM MẠNH GIÁ/TÌNH TRẠNG]
+💰 Giá bán / Giá thuê: [Ghi chính xác mức giá trong tin gốc]
 
 🏢 Phân khu & Vị trí: [Lấy đúng thông tin Phân khu, Vị trí và Định vị từ Cơ sở kiến thức tương ứng với tòa trong tin gốc, ngắn gọn]
 ⭐ Thiết kế căn hộ: [Nêu đúng mã căn, loại căn, diện tích nếu có và công năng phù hợp]
 🔰 Hiện trạng & Pháp lý: [Nêu đúng hiện trạng nội thất, tình trạng nhận nhà, pháp lý Sổ/HĐMB, hỗ trợ vay nếu có trong tin gốc]
-💰 Giá bán / Giá thuê: [Ghi chính xác mức giá trong tin gốc]
 
 📞 Liên hệ xem nhà thực tế & nhận bảng giá chi tiết: 0963.453.610 (em Mai)
 #VinhomesSmartCity #ChuyenNhuongVinhomesSmartCity #MaiBDS
@@ -772,11 +773,11 @@ ${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: co
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
+💰 Giá thuê: [đúng mức giá trong tin gốc, kèm đơn vị theo tháng]
 
 🏢 Dự án & Vị trí: [tên dự án/tòa, vị trí nếu khớp cơ sở kiến thức]
 📐 Căn hộ: [loại căn, diện tích, view, ban công nếu có]
 🛋️ Nội thất: [đúng như tin gốc]
-💰 Giá thuê: [đúng mức giá trong tin gốc, kèm đơn vị theo tháng]
 📄 Điều kiện: [thời hạn, cọc, ngày vào ở nếu tin gốc có; không có thì bỏ dòng này]
 
 📞 Liên hệ xem nhà: ${hotline}

@@ -112,3 +112,18 @@ function appendUnitProjectHashtag_(draft, rawText, project) {
   else lines.push(tag);
   return lines.join("\n");
 }
+
+// ================= L4: BỐ CỤC BÀI: GIÁ NGAY DƯỚI TIÊU ĐỀ =================
+/**
+ * Đưa dòng giá (dòng bắt đầu bằng 💰) lên ngay dưới dòng tiêu đề, trước phần Phân khu / Dự án.
+ * Làm bằng code sau khi AI soạn để bài nào cũng đúng bố cục, kể cả khi AI để giá ở chỗ cũ.
+ */
+function movePriceUnderTitle_(draft) {
+  const lines = String(draft || "").split("\n");
+  const titleIdx = lines.findIndex(l => l.trim() !== "");
+  const priceIdx = lines.findIndex((l, i) => i > titleIdx && /^\s*💰/u.test(l));
+  if (titleIdx < 0 || priceIdx < 0 || priceIdx === titleIdx + 1) return String(draft || "").trim();
+  const price = lines.splice(priceIdx, 1)[0].trim();
+  lines.splice(titleIdx + 1, 0, price);
+  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
