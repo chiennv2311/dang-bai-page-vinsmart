@@ -634,7 +634,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-ban");
 
   let textResult = "";
   if (typeof response === "string") {
@@ -769,7 +769,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-thue");
   let textResult = "";
   if (typeof response === "string") {
     textResult = response;

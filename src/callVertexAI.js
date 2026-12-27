@@ -5,18 +5,21 @@
  * @param {string} model - Tên model muốn sử dụng (ví dụ: "gemini-2.5-flash-lite").
  * @returns {string} - Văn bản do Gemini tạo ra. Lỗi thì ném ngoại lệ.
  */
-function callVertexAIGemini_(prompt, model) {
-  const PROJECT_ID = "gen-lang-client-0438581918";
+function callVertexAIGemini_(prompt, model, nhiemVu) {
+  // Project trả tiền AI: Script Property VERTEX_PROJECT, mặc định project BĐS hiện tại.
+  const PROJECT_ID = PropertiesService.getScriptProperties().getProperty("VERTEX_PROJECT") || "gen-lang-client-0438581918";
   const LOCATION = "us-central1";
 
   const url = `https://${LOCATION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${LOCATION}/publishers/google/models/${model}:generateContent`;
 
-  const payload = JSON.stringify({
+  const body = {
+    // Nhãn tách chi phí theo nhiệm vụ trong báo cáo billing (27/12/2026)
+    labels: { nhiem_vu: nhiemVu || "bds-soan-tin" },
     contents: [{
       "role": "user",
       "parts": [{ "text": prompt }]
     }]
-  });
+  };
 
   const options = {
     method: "post",
@@ -24,7 +27,7 @@ function callVertexAIGemini_(prompt, model) {
     headers: {
       "Authorization": "Bearer " + ScriptApp.getOAuthToken()
     },
-    payload: payload,
+    payload: JSON.stringify(body),
     muteHttpExceptions: true // Bắt lỗi thủ công để có log chi tiết
   };
 
@@ -33,15 +36,20 @@ function callVertexAIGemini_(prompt, model) {
   for (let attempt = 1; attempt <= 2; attempt++) {
     if (attempt > 1) Utilities.sleep(3000);
     try {
-      const response = UrlFetchApp.fetch(url, options);
+      let response = UrlFetchApp.fetch(url, options);
+      if (response.getResponseCode() === 400 && body.labels && /label/i.test(response.getContentText())) {
+        delete body.labels;                       // Vertex không nhận nhãn → gửi lại không nhãn
+        options.payload = JSON.stringify(body);
+        response = UrlFetchApp.fetch(url, options);
+      }
       const code = response.getResponseCode();
-      const body = response.getContentText();
+      const text = response.getContentText();
       if (code === 200) {
-        const text = JSON.parse(body).candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (text) return text;
+        const out = JSON.parse(text).candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+        if (out) return out;
         lastError = "Gemini không trả về nội dung";
       } else {
-        lastError = `HTTP ${code}: ${body.slice(0, 200)}`;
+        lastError = `HTTP ${code}: ${text.slice(0, 200)}`;
       }
     } catch (e) {
       lastError = e.message;
