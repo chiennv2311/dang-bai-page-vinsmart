@@ -330,3 +330,82 @@ Số liệu tính đến ${Utilities.formatDate(now, tz, "HH:mm")} ngày ${dateS
     `\nTổng: hôm nay ${s.total.d[0]} thành công, ${s.total.d[1]} lỗi; tháng này ${s.total.m[0]} thành công, ${s.total.m[1]} lỗi`;
   MailApp.sendEmail({ to: recipients.join(","), subject: subject, body: plain, htmlBody: html, name: "Báo cáo fanpage BĐS Mai" });
 }
+
+// ================= SỐ BÀI ĐĂNG THEO NGUỒN (sheet NGUON, cột G:I) =================
+// Để biết nguồn nào đang "chết". Đơn vị là TIN: 1 tin lên 2 page vẫn tính 1.
+// G = số tin đăng thành công hôm nay, H = từ trước đến nay, I = lần đăng cuối. Cột A:F do 20_SourceGate quản lý, không đụng.
+// Đọc NHAT_KY_DANG (dòng Queue) nối sang Queue cột B (khoá nguồn). Cập nhật tối đa 10 phút/lần để không làm chậm luồng đăng.
+
+const SOURCE_STATS_HEADERS = ["Đăng thành công hôm nay", "Đăng thành công từ trước đến nay", "Lần đăng cuối"];
+const SOURCE_STATS_COL = 7; // cột G
+const SOURCE_STATS_AT_KEY = "SOURCE_STATS_AT";
+const SOURCE_STATS_EVERY_MS = 10 * 60 * 1000;
+
+function maybeRefreshSourceStats_() {
+  const props = PropertiesService.getScriptProperties();
+  const lastAt = Number(props.getProperty(SOURCE_STATS_AT_KEY) || 0);
+  if (Date.now() - lastAt < SOURCE_STATS_EVERY_MS) return;
+  props.setProperty(SOURCE_STATS_AT_KEY, String(Date.now()));
+  refreshSourceStats_();
+}
+
+/** Chạy tay được: tính lại ngay 3 cột số bài theo nguồn. */
+function capNhatSoBaiTheoNguon() {
+  refreshSourceStats_();
+}
+
+function refreshSourceStats_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const src = ss.getSheetByName(SOURCE_SHEET_NAME);
+  const queue = ss.getSheetByName(CONFIG.SHEET_NAME);
+  const log = ss.getSheetByName(PUBLISH_LOG_SHEET_NAME);
+  if (!src || !queue || !log) return;
+
+  // Khoá nguồn của từng dòng Queue (tin nhắn riêng cũ "DIRECT_MESSAGE" quy về DM:<người gửi>)
+  const qLast = queue.getLastRow();
+  const qKeys = qLast > 1 ? queue.getRange(2, 2, qLast - 1, 2).getValues() : [];
+  const keyOfRow = rowNum => {
+    const r = qKeys[rowNum - 2];
+    if (!r) return "";
+    const g = String(r[0] || "").trim();
+    return g === "DIRECT_MESSAGE" ? (String(r[1] || "").trim() ? "DM:" + String(r[1]).trim() : "") : g;
+  };
+
+  // Mỗi dòng Queue có ít nhất 1 lần đăng thành công = 1 tin; ghi lần thành công sớm nhất hôm nay và muộn nhất
+  const now = new Date();
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
+  const lLast = log.getLastRow();
+  const logRows = lLast > 1 ? log.getRange(2, 1, lLast - 1, 5).getValues() : [];
+  const perRow = {}; // rowNum -> { today: bool, last: Date }
+  logRows.forEach(r => {
+    if (r[4] !== LOG_OK || !(r[0] instanceof Date)) return;
+    const rowNum = Number(r[3]);
+    if (!rowNum) return;
+    const cur = perRow[rowNum] || (perRow[rowNum] = { today: false, last: null });
+    if (r[0] >= dayStart && r[0] < dayEnd) cur.today = true;
+    if (!cur.last || r[0] > cur.last) cur.last = r[0];
+  });
+  const stats = {}; // key -> { today, total, last }
+  Object.keys(perRow).forEach(rowNum => {
+    const key = keyOfRow(Number(rowNum));
+    if (!key) return;
+    const s = stats[key] || (stats[key] = { today: 0, total: 0, last: null });
+    s.total++;
+    if (perRow[rowNum].today) s.today++;
+    if (!s.last || perRow[rowNum].last > s.last) s.last = perRow[rowNum].last;
+  });
+
+  const sLast = src.getLastRow();
+  src.getRange(1, SOURCE_STATS_COL, 1, SOURCE_STATS_HEADERS.length).setValues([SOURCE_STATS_HEADERS]).setFontWeight("bold");
+  if (sLast < 2) return;
+  const ids = src.getRange(2, 1, sLast - 1, 1).getValues();
+  const out = ids.map(r => {
+    const key = String(r[0] || "").trim();
+    if (!key) return ["", "", ""];
+    const s = stats[key] || { today: 0, total: 0, last: null };
+    return [s.today, s.total, s.last || "chưa có"];
+  });
+  src.getRange(2, SOURCE_STATS_COL, out.length, SOURCE_STATS_HEADERS.length).setValues(out);
+  src.getRange(2, SOURCE_STATS_COL + 2, out.length, 1).setNumberFormat("dd/MM/yyyy HH:mm");
+}

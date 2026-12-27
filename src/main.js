@@ -307,6 +307,11 @@ function runAutomationPipeline(lockWaitMs) {
     } catch (dailyErr) {
       Logger.log("Lỗi gửi email báo cáo ngày: " + dailyErr.message);
     }
+    try {
+      maybeRefreshSourceStats_(); // sheet NGUON cột G:I: số tin đăng theo nguồn (10 phút/lần)
+    } catch (srcStatErr) {
+      Logger.log("Lỗi cập nhật số bài theo nguồn: " + srcStatErr.message);
+    }
   } catch (e) {
     // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
     if (isTransientGoogleError_(e)) {
