@@ -203,4 +203,130 @@ function buildReportSheet_(ss) {
   sh.setFrozenRows(6);
   [150, 380, 80, 150, 140, 160, 150].forEach((w, i) => sh.setColumnWidth(i + 1, w));
   sh.getRange("D4:G31").setHorizontalAlignment("center");
+  ensureDailyReportCells_(sh);
+}
+
+// ================= EMAIL BÁO CÁO HẰNG NGÀY =================
+// Mỗi ngày 1 lần (mặc định 23:45, cả T7, CN) gửi email HTML số bài đăng hôm nay và tháng này theo từng page.
+// Không cần trigger riêng: pipeline chạy mỗi phút sẽ gửi khi tới giờ, và chỉ gửi 1 lần/ngày (Script Property).
+// Người nhận, giờ gửi và ô gửi thử nằm ở cột I:J sheet BAO_CAO (không ghi email vào code vì repo công khai).
+
+const DAILY_REPORT_SENT_KEY = "DAILY_REPORT_SENT_DATE";
+const DAILY_CELLS = { TITLE: "I1", TO: "J2", TIME: "J3", TEST: "J4", LAST: "J5" };
+
+/** Thêm khối cài đặt email vào BAO_CAO nếu chưa có. */
+function ensureDailyReportCells_(sh) {
+  if (String(sh.getRange(DAILY_CELLS.TITLE).getValue()).trim()) return;
+  sh.getRange("I1").setValue("EMAIL BÁO CÁO HẰNG NGÀY").setFontWeight("bold");
+  sh.getRange("I2:I5").setValues([["Người nhận (cách nhau dấu phẩy)"], ["Giờ gửi (HH:mm)"],
+    ["Gửi thử ngay (chỉ tới người nhận đầu tiên)"], ["Lần gửi gần nhất"]]);
+  sh.getRange("J2:J3").setNumberFormat("@");
+  sh.getRange(DAILY_CELLS.TO).setValue(CONFIG.NOTIFY_EMAIL || "");
+  sh.getRange(DAILY_CELLS.TIME).setValue("23:45");
+  sh.getRange(DAILY_CELLS.TEST).insertCheckboxes().setValue(false);
+  sh.setColumnWidth(9, 270);
+  sh.setColumnWidth(10, 360);
+}
+
+/** Gọi mỗi lượt pipeline: tới giờ thì gửi báo cáo ngày; ô gửi thử được tích thì gửi thử rồi bỏ tích. */
+function maybeSendDailyReport_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(REPORT_SHEET_NAME);
+  if (!sh) return;
+  ensureDailyReportCells_(sh);
+  const recipients = String(sh.getRange(DAILY_CELLS.TO).getValue() || "")
+    .split(/[,;\s]+/).map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+  if (!recipients.length) return;
+  const now = new Date();
+  const tz = "Asia/Ho_Chi_Minh";
+
+  if (sh.getRange(DAILY_CELLS.TEST).getValue() === true) {
+    sh.getRange(DAILY_CELLS.TEST).setValue(false); // bỏ tích trước để lỗi cũng không gửi lặp mỗi phút
+    sendDailyReport_([recipients[0]], now, true);
+    sh.getRange(DAILY_CELLS.LAST).setValue("Gửi thử tới " + recipients[0] + " lúc " + Utilities.formatDate(now, tz, "HH:mm dd/MM/yyyy"));
+    return;
+  }
+
+  const hm = String(sh.getRange(DAILY_CELLS.TIME).getDisplayValue() || "23:45").match(/(\d{1,2}):(\d{2})/);
+  const sendMin = hm ? Number(hm[1]) * 60 + Number(hm[2]) : 23 * 60 + 45;
+  const nowMin = Number(Utilities.formatDate(now, tz, "H")) * 60 + Number(Utilities.formatDate(now, tz, "m"));
+  if (nowMin < sendMin) return;
+  const today = Utilities.formatDate(now, tz, "yyyy-MM-dd");
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty(DAILY_REPORT_SENT_KEY) === today) return;
+  props.setProperty(DAILY_REPORT_SENT_KEY, today); // ghi trước: lỗi gửi thì không thử lại mỗi phút
+  sendDailyReport_(recipients, now, false);
+  sh.getRange(DAILY_CELLS.LAST).setValue("Gửi tới " + recipients.join(", ") + " lúc " + Utilities.formatDate(now, tz, "HH:mm dd/MM/yyyy"));
+}
+
+/** Đếm từ NHAT_KY_DANG theo page: hôm nay và tháng này, thành công / thất bại. */
+function computePublishStats_(now) {
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const dayEnd = new Date(dayStart.getTime() + 24 * 3600 * 1000);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+  const pages = getPageRows_().filter(p => /^\d+$/.test(p.id));
+  const rows = {};
+  pages.forEach(p => { rows[p.id] = { name: p.name || "Page " + p.id, type: p.type, d: [0, 0], m: [0, 0] }; });
+  const other = { name: "Khác / không rõ page", type: "", d: [0, 0], m: [0, 0] };
+  const total = { d: [0, 0], m: [0, 0] };
+  const failsToday = [];
+
+  const log = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PUBLISH_LOG_SHEET_NAME);
+  const last = log ? log.getLastRow() : 1;
+  const data = last > 1 ? log.getRange(2, 1, last - 1, PUBLISH_LOG_HEADERS.length).getValues() : [];
+  data.forEach(r => {
+    const t = r[0] instanceof Date ? r[0] : null;
+    if (!t || t < monthStart || t >= monthEnd) return;
+    const k = r[4] === LOG_OK ? 0 : r[4] === LOG_FAIL ? 1 : -1;
+    if (k < 0) return;
+    const isToday = t >= dayStart && t < dayEnd;
+    const bucket = rows[String(r[1]).trim()] || other;
+    bucket.m[k]++; total.m[k]++;
+    if (isToday) {
+      bucket.d[k]++; total.d[k]++;
+      if (k === 1) failsToday.push({ page: bucket.name, row: r[3], detail: String(r[5] || "") });
+    }
+  });
+  const list = pages.map(p => rows[p.id]);
+  if (other.m[0] || other.m[1]) list.push(other);
+  return { list: list, total: total, failsToday: failsToday };
+}
+
+function sendDailyReport_(recipients, now, isTest) {
+  const tz = "Asia/Ho_Chi_Minh";
+  const dateStr = Utilities.formatDate(now, tz, "dd/MM/yyyy");
+  const monthStr = Utilities.formatDate(now, tz, "MM/yyyy");
+  const s = computePublishStats_(now);
+  const esc = x => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const td = (x, extra) => `<td style="padding:8px 10px;border:1px solid #d6dbe4;${extra || ""}">${x}</td>`;
+  const num = (x, bad) => td(x, "text-align:center;" + (bad && x > 0 ? "color:#c62828;font-weight:bold;" : ""));
+  const typeLabel = t => t === "BAN" ? "Bán" : t === "THUE" ? "Cho thuê" : "";
+
+  const bodyRows = s.list.map(r => "<tr>" + td(esc(r.name)) + td(typeLabel(r.type), "text-align:center;") +
+    num(r.d[0]) + num(r.d[1], true) + num(r.m[0]) + num(r.m[1], true) + "</tr>").join("");
+  const totalRow = `<tr style="background:#eef3fb;font-weight:bold;">` + td("Tổng tất cả page") + td("") +
+    num(s.total.d[0]) + num(s.total.d[1], true) + num(s.total.m[0]) + num(s.total.m[1], true) + "</tr>";
+  const th = x => `<th style="padding:8px 10px;border:1px solid #d6dbe4;background:#1f4e8c;color:#fff;">${x}</th>`;
+  const fails = s.failsToday.length
+    ? `<p style="margin:18px 0 6px;font-weight:bold;">Bài đăng lỗi hôm nay</p><ul style="margin:0;padding-left:20px;">` +
+      s.failsToday.map(f => `<li>${esc(f.page)} (dòng ${esc(f.row)} sheet Queue): ${esc(f.detail.slice(0, 200))}</li>`).join("") + "</ul>"
+    : "";
+  const sheetUrl = SpreadsheetApp.getActiveSpreadsheet().getUrl();
+
+  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;color:#222;max-width:760px;">
+<p style="font-size:18px;font-weight:bold;margin:0 0 4px;">Báo cáo đăng tin fanpage BĐS của Mai ngày ${dateStr}</p>
+<p style="margin:0 0 14px;color:#555;">Hôm nay: ${s.total.d[0]} bài đăng thành công, ${s.total.d[1]} bài lỗi. Tháng ${monthStr}: ${s.total.m[0]} bài thành công, ${s.total.m[1]} bài lỗi.</p>
+<table style="border-collapse:collapse;width:100%;font-size:14px;">
+<tr>${th("Trang đích")}${th("Loại tin")}${th("Hôm nay: thành công")}${th("Hôm nay: lỗi")}${th("Tháng này: thành công")}${th("Tháng này: lỗi")}</tr>
+${bodyRows}${totalRow}
+</table>${fails}
+<p style="margin:18px 0 0;color:#777;font-size:13px;">Mỗi bài lên 1 page tính 1. Bài lỗi là bài đã tự thử lại 3 lần vẫn không lên page đó.
+Số liệu tính đến ${Utilities.formatDate(now, tz, "HH:mm")} ngày ${dateStr}. <a href="${sheetUrl}">Xem sheet quản lý</a>.</p>
+</div>`;
+
+  const subject = (isTest ? "[Gửi thử] " : "") + `Báo cáo đăng tin fanpage BĐS của Mai ngày ${dateStr}`;
+  const plain = `Báo cáo đăng tin fanpage BĐS của Mai ngày ${dateStr}\n` +
+    s.list.map(r => `- ${r.name}: hôm nay ${r.d[0]} thành công, ${r.d[1]} lỗi; tháng này ${r.m[0]} thành công, ${r.m[1]} lỗi`).join("\n") +
+    `\nTổng: hôm nay ${s.total.d[0]} thành công, ${s.total.d[1]} lỗi; tháng này ${s.total.m[0]} thành công, ${s.total.m[1]} lỗi`;
+  MailApp.sendEmail({ to: recipients.join(","), subject: subject, body: plain, htmlBody: html, name: "Báo cáo fanpage BĐS Mai" });
 }
