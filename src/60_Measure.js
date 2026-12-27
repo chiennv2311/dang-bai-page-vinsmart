@@ -114,7 +114,8 @@ function backfillPublishLog_(log) {
       m[1].split(" ; ").forEach(part => {
         const cut = part.indexOf(": ");
         const label = cut > 0 ? part.slice(0, cut).trim() : part.trim();
-        const pageId = idByName[label.toLowerCase()] || "";
+        const byId = label.match(/^Page (\d+)$/);
+        const pageId = idByName[label.toLowerCase()] || (byId ? byId[1] : "");
         out.push(toLogRow_({ time: baseTime, pageId: pageId, label: pageId ? nameOf[pageId] : label,
           rowNum: rowNum, ok: false, detail: cut > 0 ? part.slice(cut + 2) : part }));
       });
@@ -123,8 +124,10 @@ function backfillPublishLog_(log) {
     if (status === "POSTED" && postIds.length) {
       const okTime = parseSuccessTime_(note) || baseTime;
       const isRental = note.indexOf(CONFIG.RENTAL_TAG) >= 0 || isRentalGroup_(groupId);
-      const route = pages.filter(p => p.on && p.type === (isRental ? "THUE" : "BAN") &&
-        (!p.groups.length || p.groups.indexOf(groupId) >= 0)).map(p => p.id);
+      const sameType = pages.filter(p => p.on && p.type === (isRental ? "THUE" : "BAN"));
+      let route = sameType.filter(p => !p.groups.length || p.groups.indexOf(groupId) >= 0).map(p => p.id);
+      // Cấu hình nhóm của page đã đổi từ lúc đăng (bài có nhiều mã hơn số page khớp nhóm): lấy mọi page cùng loại
+      if (route.length < postIds.length) route = sameType.map(p => p.id);
       postIds.forEach((pid, k) => {
         const pre = pid.match(/^(\d+)_/);
         const pageId = pre ? pre[1] : (route[k] || ""); // mã video không có tiền tố page: suy theo thứ tự page đích
