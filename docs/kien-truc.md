@@ -96,6 +96,7 @@ Page đích và token quản lý ở sheet `PAGE` (`src/50_PageSheet.js`), mỗi
 - Thêm page = thêm dòng. Ngừng đăng = bỏ tích Bật hoặc xoá dòng. Không sửa code.
 - Token: dán vào cột Token của dòng bất kỳ, trong khoảng 1 phút script tự xử lý. User token thì lấy token cho mọi page trong sheet; token page thì lưu cho dòng đó. Token chuyển vào Script Properties (`TOKEN_PAGE_<id>`), ô chỉ còn 4 ký tự cuối.
 - Page chưa có token thì bỏ qua, ghi vào Note, không làm lỗi các page khác. Không còn page nào nhận tin thì báo lỗi qua email.
+- Email chỉ gửi khi có lỗi (đăng lỗi sau 3 lần thử, tin rao bị AI loại). Đăng thành công không gửi email vì mỗi bài 1 email làm cạn hạn mức gửi mail chung của tài khoản (các script báo cáo khác cùng dùng). Kết quả đăng xem ở sheet `BAO_CAO` (theo từng page: hôm nay, tháng này, thất bại), chi tiết ở `NHAT_KY_DANG` (`src/60_Measure.js`).
 - Page ID là ID của Graph API, **không phải** số trong link `profile.php?id=615...`. Không biết thì để trống, gõ đúng tên page, script tự điền khi dán user token.
 - `SALE_EXTRA_PAGE_IDS`, `RENTAL_EXTRA_PAGE_IDS`, `RENTAL_EXTRA_GROUP_IDS` trong code chỉ dùng để tạo sheet lần đầu.
 - Dự án mặc định của nhóm thuê khi soạn bài: `RENTAL_GROUP_PROJECTS` (`<ID nhóm>=<tên dự án>`), không khai báo = Lumi Hà Nội.

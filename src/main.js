@@ -292,6 +292,11 @@ function runAutomationPipeline(lockWaitMs) {
     }
     processNewMessagesWithAI();
     processWaitingListings_();
+    try {
+      ensurePublishReport_(); // sheet NHAT_KY_DANG + BAO_CAO (tạo lần đầu, kèm số liệu cũ từ Queue)
+    } catch (reportErr) {
+      Logger.log("Lỗi tạo sheet báo cáo: " + reportErr.message); // không chặn việc đăng bài
+    }
     publishApprovedPostsToFacebook();
   } finally {
     lock.releaseLock();
@@ -846,8 +851,9 @@ function publishApprovedPostsToFacebook() {
         const postId = publishToPage_(t, draftText, fileIds);
         doneMap[t.pageId] = postId;
         posted.push({ label: t.label, postId: postId });
+        logPublishEvent_({ pageId: t.pageId, label: t.label, rowNum: rowNum, ok: true, detail: postId });
       } catch (pageErr) {
-        failed.push({ label: t.label, message: pageErr.message });
+        failed.push({ pageId: t.pageId, label: t.label, message: pageErr.message });
       }
     });
 
@@ -868,16 +874,7 @@ function publishApprovedPostsToFacebook() {
       const baseNote = prevRetries > 0 ? rentalTag : stripPageOk_(noteRaw);
       sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
-      sendPublishNotificationEmail_({
-        success: true,
-        pageLabel: posted.map(p => p.label).join(" + "),
-        posts: posted,
-        postId: posted[0].postId,
-        rowNum: rowNum,
-        imageCount: fileIds.length,
-        content: draftText || "(Bài đăng chỉ có hình ảnh)",
-        timeStr: timeStr
-      });
+      // Không gửi email khi đăng thành công (tốn hạn mức gửi mail chung của tài khoản). Xem sheet BAO_CAO.
     } else {
       const errText = failed.map(f => `${f.label}: ${f.message}`).join(" ; ");
       sheet.getRange(rowNum, 8).setValue("ERROR");
@@ -892,11 +889,11 @@ function publishApprovedPostsToFacebook() {
 
       // Hết lượt: bỏ tích Approve, báo email. Tích lại Approve thì chỉ đăng nốt page còn thiếu.
       sheet.getRange(rowNum, 10).setValue(false);
+      failed.forEach(f => logPublishEvent_({ pageId: f.pageId || "", label: f.label, rowNum: rowNum, ok: false, detail: f.message }));
       const errNote = `Lỗi đăng FB (đã thử ${prevRetries + 1} lần): ${errText} | Tích lại Approve để đăng lại`;
       sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
       sendPublishNotificationEmail_({
-        success: false,
         pageLabel: failed.map(f => f.label).join(" + "),
         okLabels: posted.map(p => p.label).join(" + "),
         rowNum: rowNum,
@@ -985,40 +982,22 @@ function onEditTrigger(e) {
 }
 
 /**
- * Gửi email thông báo kết quả đăng bài
+ * Gửi email báo lỗi đăng bài (chỉ gửi khi đã thử hết lượt mà vẫn lỗi). Đăng thành công không gửi email.
  */
 function sendPublishNotificationEmail_(info) {
   if (!CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
 
   try {
     const sheetUrl = SpreadsheetApp.getActiveSpreadsheet().getUrl();
-    let subject = "";
-    let body = "";
-
-    if (info.success) {
-      const postUrl = info.posts && info.posts.length > 1
-        ? info.posts.map(p => `\n   - ${p.label}: https://www.facebook.com/${p.postId}`).join("")
-        : `https://www.facebook.com/${info.postId}`;
-      subject = `[Thành công] Đã đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
-      body = `Hệ thống tự động đã đăng bài thành công lên ${info.pageLabel}.\n\n` +
-             `• Thời gian: ${info.timeStr}\n` +
-             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
-             `• Số lượng ảnh đính kèm: ${info.imageCount} ảnh\n` +
-             `• Link bài viết Facebook: ${postUrl}\n` +
-             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
-             `---------------- NỘI DUNG BÀI ĐÃ ĐĂNG ----------------\n` +
-             `${info.content}`;
-    } else {
-      subject = `[Thất bại] Lỗi đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
-      body = `Quá trình tự động đăng bài lên ${info.pageLabel} gặp sự cố, vui lòng kiểm tra lại.\n\n` +
-             `• Thời gian: ${info.timeStr}\n` +
-             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
-             `• Chi tiết lỗi: ${info.errorMessage}\n` +
-             (info.okLabels ? `• Đã đăng được (không đăng lại): ${info.okLabels}\n` : "") +
-             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
-             `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
-             `${info.content}`;
-    }
+    const subject = `[Thất bại] Lỗi đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
+    const body = `Quá trình tự động đăng bài lên ${info.pageLabel} gặp sự cố, vui lòng kiểm tra lại.\n\n` +
+           `• Thời gian: ${info.timeStr}\n` +
+           `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
+           `• Chi tiết lỗi: ${info.errorMessage}\n` +
+           (info.okLabels ? `• Đã đăng được (không đăng lại): ${info.okLabels}\n` : "") +
+           `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
+           `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
+           `${info.content}`;
 
     MailApp.sendEmail({
       to: CONFIG.NOTIFY_EMAIL,

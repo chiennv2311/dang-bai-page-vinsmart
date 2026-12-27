@@ -1,0 +1,189 @@
+// ================= L6: ĐO KẾT QUẢ ĐĂNG BÀI =================
+// Thay cho email "[Thành công]" (mỗi bài 1 email làm cạn hạn mức gửi mail chung của tài khoản):
+//   - Sheet NHAT_KY_DANG: mỗi lần đăng lên 1 page ghi 1 dòng (thành công), hoặc khi đã thử hết lượt
+//     mà vẫn lỗi thì ghi 1 dòng thất bại cho page đó.
+//   - Sheet BAO_CAO: công thức đếm theo từng trang đích trong sheet PAGE: hôm nay, tháng này, thất bại.
+// Lần chạy đầu tiên tự nạp số liệu cũ từ Queue (đọc Note + FB_Post_ID). Muốn nạp lại từ đầu: chạy taoLaiNhatKyDang().
+
+const PUBLISH_LOG_SHEET_NAME = "NHAT_KY_DANG";
+const PUBLISH_LOG_HEADERS = ["Thời gian", "Page_ID", "Trang đích", "Dòng Queue", "Kết quả", "FB_Post_ID / Lỗi"];
+const REPORT_SHEET_NAME = "BAO_CAO";
+const PUBLISH_LOG_BACKFILL_KEY = "PUBLISH_LOG_BACKFILLED_V1";
+const LOG_OK = "Thành công";
+const LOG_FAIL = "Thất bại";
+
+let publishReportReady_ = false; // đã kiểm tra trong lượt chạy này thì không kiểm tra lại
+
+/** Tạo 2 sheet nếu chưa có; lần đầu nạp số liệu cũ từ Queue. Gọi mỗi lượt, rẻ sau lần đầu. */
+function ensurePublishReport_() {
+  if (publishReportReady_) return;
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const log = getPublishLogSheet_(ss);
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty(PUBLISH_LOG_BACKFILL_KEY)) {
+    backfillPublishLog_(log);
+    props.setProperty(PUBLISH_LOG_BACKFILL_KEY, new Date().toISOString());
+  }
+  if (!ss.getSheetByName(REPORT_SHEET_NAME)) buildReportSheet_(ss);
+  publishReportReady_ = true;
+}
+
+function getPublishLogSheet_(ss) {
+  let sh = ss.getSheetByName(PUBLISH_LOG_SHEET_NAME);
+  if (sh) return sh;
+  sh = ss.insertSheet(PUBLISH_LOG_SHEET_NAME, ss.getNumSheets());
+  sh.getRange("B:B").setNumberFormat("@"); // Page_ID dài: để dạng số sẽ bị làm tròn
+  sh.getRange("F:F").setNumberFormat("@");
+  sh.getRange(1, 1, 1, PUBLISH_LOG_HEADERS.length).setValues([PUBLISH_LOG_HEADERS]).setFontWeight("bold");
+  sh.setFrozenRows(1);
+  [130, 150, 330, 90, 90, 420].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  return sh;
+}
+
+/** Ghi 1 dòng nhật ký. ev = { pageId, label, rowNum, ok, detail, time? }. Lỗi ghi log không được chặn việc đăng. */
+function logPublishEvent_(ev) {
+  try {
+    ensurePublishReport_();
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PUBLISH_LOG_SHEET_NAME);
+    sh.appendRow(toLogRow_(ev));
+  } catch (e) {
+    Logger.log("Không ghi được nhật ký đăng bài: " + e.message);
+  }
+}
+
+function toLogRow_(ev) {
+  return [ev.time || new Date(), String(ev.pageId || ""), ev.label || "", ev.rowNum || "",
+    ev.ok ? LOG_OK : LOG_FAIL, String(ev.detail || "").slice(0, 500)];
+}
+
+/** Chạy tay khi cần: xoá nhật ký và nạp lại toàn bộ từ Queue. Số liệu chỉ đúng tới mức Note trong Queue còn giữ. */
+function taoLaiNhatKyDang() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error("Pipeline đang chạy, thử lại sau 1 phút.");
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const log = getPublishLogSheet_(ss);
+    if (log.getLastRow() > 1) log.getRange(2, 1, log.getLastRow() - 1, PUBLISH_LOG_HEADERS.length).clearContent();
+    backfillPublishLog_(log);
+    PropertiesService.getScriptProperties().setProperty(PUBLISH_LOG_BACKFILL_KEY, new Date().toISOString());
+    if (!ss.getSheetByName(REPORT_SHEET_NAME)) buildReportSheet_(ss);
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Dựng nhật ký từ Queue:
+ * - Dòng POSTED: mỗi mã trong FB_Post_ID là 1 bài trên 1 page. Mã dạng <pageId>_<postId> cho biết page;
+ *   mã video không có tiền tố thì suy theo thứ tự page đích của tin (BAN/THUE + nhóm nguồn).
+ *   Thời gian lấy từ "Đăng thành công ... lúc HH:mm dd/MM/yyyy" trong Note, không có thì lấy cột Timestamp.
+ * - Note có "Lỗi đăng FB (đã thử n lần): ..." là 1 lần thất bại cho mỗi page nêu trong lỗi (thời gian = Timestamp).
+ * - Dòng chưa POSTED nhưng có thẻ [PAGE_OK:...]: page đó đã đăng được.
+ */
+function backfillPublishLog_(log) {
+  const queue = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(CONFIG.SHEET_NAME);
+  const last = queue.getLastRow();
+  if (last < 2) return;
+  const pages = getPageRows_().filter(p => /^\d+$/.test(p.id));
+  const nameOf = {};
+  pages.forEach(p => { nameOf[p.id] = p.name || "Page " + p.id; });
+  const idByName = {};
+  pages.forEach(p => { if (p.name) idByName[p.name.trim().toLowerCase()] = p.id; });
+
+  const values = queue.getRange(2, 1, last - 1, 12).getValues();
+  const out = [];
+  values.forEach((r, i) => {
+    const rowNum = i + 2;
+    const status = String(r[7] || "").trim().toUpperCase();
+    const postIds = String(r[10] || "").split(",").map(x => x.trim()).filter(Boolean);
+    const note = String(r[11] || "");
+    const groupId = String(r[1] || "").trim();
+    const ts = r[0] instanceof Date ? r[0] : (r[0] ? new Date(r[0]) : null);
+    const baseTime = ts && !isNaN(ts.getTime()) ? ts : null;
+
+    // Thất bại đã hết lượt thử
+    const failRe = /Lỗi đăng FB \(đã thử \d+ lần\): (.*?) \| Tích lại Approve/g;
+    let m;
+    while ((m = failRe.exec(note)) !== null) {
+      m[1].split(" ; ").forEach(part => {
+        const cut = part.indexOf(": ");
+        const label = cut > 0 ? part.slice(0, cut).trim() : part.trim();
+        const pageId = idByName[label.toLowerCase()] || "";
+        out.push(toLogRow_({ time: baseTime, pageId: pageId, label: pageId ? nameOf[pageId] : label,
+          rowNum: rowNum, ok: false, detail: cut > 0 ? part.slice(cut + 2) : part }));
+      });
+    }
+
+    if (status === "POSTED" && postIds.length) {
+      const okTime = parseSuccessTime_(note) || baseTime;
+      const isRental = note.indexOf(CONFIG.RENTAL_TAG) >= 0 || isRentalGroup_(groupId);
+      const route = pages.filter(p => p.on && p.type === (isRental ? "THUE" : "BAN") &&
+        (!p.groups.length || p.groups.indexOf(groupId) >= 0)).map(p => p.id);
+      postIds.forEach((pid, k) => {
+        const pre = pid.match(/^(\d+)_/);
+        const pageId = pre ? pre[1] : (route[k] || ""); // mã video không có tiền tố page: suy theo thứ tự page đích
+        out.push(toLogRow_({ time: okTime, pageId: pageId, label: nameOf[pageId] || (pageId ? "Page " + pageId : "Không rõ page"),
+          rowNum: rowNum, ok: true, detail: pid }));
+      });
+    } else if (status !== "POSTED") {
+      const okMap = parsePageOk_(note);
+      Object.keys(okMap).forEach(pageId => {
+        out.push(toLogRow_({ time: baseTime, pageId: pageId, label: nameOf[pageId] || "Page " + pageId,
+          rowNum: rowNum, ok: true, detail: okMap[pageId] }));
+      });
+    }
+  });
+
+  const rows = out.filter(r => r[0] instanceof Date && !isNaN(r[0].getTime()));
+  rows.sort((a, b) => a[0] - b[0]);
+  if (rows.length) log.getRange(log.getLastRow() + 1, 1, rows.length, PUBLISH_LOG_HEADERS.length).setValues(rows);
+}
+
+/** "Đăng thành công ... lúc 22:05 25/12/2026" → Date (lần xuất hiện cuối). */
+function parseSuccessTime_(note) {
+  const re = /Đăng thành công[^|]*?lúc (\d{1,2}):(\d{2}) (\d{1,2})\/(\d{1,2})\/(\d{4})/g;
+  let m, hit = null;
+  while ((m = re.exec(String(note || ""))) !== null) hit = m;
+  if (!hit) return null;
+  return new Date(Number(hit[5]), Number(hit[4]) - 1, Number(hit[3]), Number(hit[1]), Number(hit[2]));
+}
+
+/**
+ * Sheet BAO_CAO: toàn bộ là công thức, tự cập nhật khi nhật ký có dòng mới, danh sách page lấy từ sheet PAGE.
+ * Page_ID so khớp kiểu chữ (không dùng COUNTIFS vì ID dài bị đổi sang số và làm tròn).
+ */
+function buildReportSheet_(ss) {
+  const sh = ss.insertSheet(REPORT_SHEET_NAME, 0);
+  const L = PUBLISH_LOG_SHEET_NAME;
+  const today = `(${L}!$A$2:$A>=TODAY())*(${L}!$A$2:$A<TODAY()+1)`;
+  const month = `(${L}!$A$2:$A>=EOMONTH(TODAY(),-1)+1)*(${L}!$A$2:$A<EOMONTH(TODAY(),0)+1)`;
+  const ok = `(${L}!$E$2:$E="${LOG_OK}")`;
+  const fail = `(${L}!$E$2:$E="${LOG_FAIL}")`;
+  const byPage = cond => `=BYROW(A7:A30,LAMBDA(id,IF(id="","",SUMPRODUCT((${L}!$B$2:$B=id)*${cond}))))`;
+
+  sh.getRange("A1").setValue("BÁO CÁO ĐĂNG BÀI THEO TRANG ĐÍCH").setFontWeight("bold").setFontSize(14);
+  sh.getRange("A2").setFormula(`="Hôm nay "&TEXT(TODAY(),"dd/mm/yyyy")&" · Tháng "&TEXT(TODAY(),"mm/yyyy")`);
+  sh.getRange("D4:G4").setValues([["Hôm nay: thành công", "Hôm nay: thất bại",
+    "Tháng này: thành công", "Tháng này: thất bại"]]).setFontWeight("bold");
+  sh.getRange("B5").setValue("TỔNG TẤT CẢ PAGE").setFontWeight("bold");
+  sh.getRange("D5:G5").setFontWeight("bold");
+  sh.getRange("D5:G5").setFormulas([[
+    `=SUMPRODUCT(${ok}*${today})`, `=SUMPRODUCT(${fail}*${today})`,
+    `=SUMPRODUCT(${ok}*${month})`, `=SUMPRODUCT(${fail}*${month})`
+  ]]);
+  sh.getRange("A6:G6").setValues([["Page_ID", "Trang đích", "Loại tin", "Hôm nay: thành công", "Hôm nay: thất bại",
+    "Tháng này: thành công", "Tháng này: thất bại"]]).setFontWeight("bold").setBackground("#e8f0fe");
+  sh.getRange("A7:A30").setNumberFormat("@");
+  sh.getRange("A7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!A2:A31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
+  sh.getRange("B7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!B2:B31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
+  sh.getRange("C7").setFormula(`=IFERROR(FILTER(${PAGE_SHEET_NAME}!C2:C31,${PAGE_SHEET_NAME}!A2:A31<>""),"")`);
+  sh.getRange("D7").setFormula(byPage(`${ok}*${today}`));
+  sh.getRange("E7").setFormula(byPage(`${fail}*${today}`));
+  sh.getRange("F7").setFormula(byPage(`${ok}*${month}`));
+  sh.getRange("G7").setFormula(byPage(`${fail}*${month}`));
+  sh.getRange("A32").setValue("Thành công: mỗi bài lên 1 page tính 1. Thất bại: bài đã tự thử lại 3 lần vẫn không lên page đó " +
+    "(có email báo lỗi). Chi tiết từng lần đăng ở sheet " + L + ".").setFontStyle("italic");
+  sh.setFrozenRows(6);
+  [150, 380, 80, 150, 140, 160, 150].forEach((w, i) => sh.setColumnWidth(i + 1, w));
+  sh.getRange("D4:G30").setHorizontalAlignment("center");
+}
