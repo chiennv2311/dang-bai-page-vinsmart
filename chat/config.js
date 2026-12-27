@@ -1,0 +1,7 @@
+// Cấu hình trang chat.maihome.net. Không chứa token: token page nằm ở Script Properties của bot.
+window.CHAT_CONFIG = {
+  // Link ứng dụng web của project Apps Script "Bot đăng bài fanpage BĐS of Mai" (kết thúc bằng /exec)
+  API_URL: "",
+  // App ID của app Meta dùng cho Facebook Login. Để trống thì lấy từ Script Property CHAT_FB_APP_ID / FB_APP_ID
+  FB_APP_ID: ""
+};

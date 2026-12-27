@@ -191,6 +191,8 @@ function doPost(e) {
       return createJsonResponse({ status: "error", message: "Empty payload" });
     }
     data = JSON.parse(e.postData.contents);
+    // Trang chat.maihome.net (xem 70_ChatApi.js): có xác thực riêng bằng Facebook Login, không qua cổng Zalo
+    if (data && data.chat === 1) return handleChatRequest_(data);
     if (data.secret !== getScriptProp_("SECRET_TOKEN")) {
       return createJsonResponse({ status: "unauthorized" });
     }

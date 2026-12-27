@@ -126,3 +126,27 @@ Tách cấu hình khỏi code. Mọi thứ thay đổi theo dự án nằm ở s
 - [Facebook Graph API — đăng bài lên Page](https://www.postzen.dev/blog/facebook-graph-api-post-to-page)
 - [Meta Graph API — phiên bản, giới hạn](https://data365.co/blog/meta-graph-api)
 - [google/clasp](https://github.com/google/clasp)
+
+## Trang chat inbox (chat.maihome.net)
+
+Nhiệm vụ: một chỗ xem và trả lời inbox mọi page trong sheet `PAGE`, không phải mở từng page trên Facebook.
+
+| Phần | Nằm ở đâu |
+|---|---|
+| Giao diện tĩnh | `chat/` → GitHub Pages (workflow `chat-pages`), tên miền `chat.maihome.net` (CNAME tới `chiennv2311.github.io`) |
+| API | `src/70_ChatApi.js`, đi qua `doPost` của chính project này với `{ chat: 1, action }` |
+| Token page | Dùng chung Script Properties của bot (sheet `PAGE`), không bao giờ trả ra trình duyệt |
+| Tin nhắn mẫu | Sheet `TIN_MAU` (tự tạo), dùng chung; `{ten}` = tên khách |
+
+- **Xác thực**: trình duyệt không đọc được phiên facebook.com, nên "đã đăng nhập page trên trình duyệt này" = người dùng đăng nhập
+  Facebook Login trên trang (quyền `pages_show_list`); API gọi `me/accounts` bằng user token đó và chỉ cho dùng page họ
+  quản lý (có task MESSAGING hoặc MANAGE). Page khác hiện nút Đăng nhập. Kết quả kiểm quyền cache 10 phút.
+- **Quyền token page**: đọc inbox cần thêm `pages_messaging` + `pages_manage_metadata`. Tạo lại user token có các quyền này
+  rồi dán vào sheet `PAGE` như cũ; luồng đăng bài không đổi.
+- **App Meta**: Script Property `CHAT_FB_APP_ID` (hoặc `FB_APP_ID`). App ở chế độ Development thì chỉ người có vai trò
+  trong app (Admin/Developer/Tester) đăng nhập được.
+- **Số in đậm cạnh page** = số khách mà tin cuối cùng là của khách (page chưa trả lời).
+- **Giới hạn 24 giờ** của Messenger: quá 24 giờ từ tin cuối của khách thì Facebook chặn tin thường, kể cả tin mẫu; trang báo rõ.
+- **Hạn mức**: danh sách hội thoại cache 30 giây/page (dùng chung mọi người), tin nhắn 8 giây; trang chỉ tự tải khi tab đang mở.
+- Bấm tin mẫu: gửi sau 2 giây, kịp bấm Hủy. Chuột phải vào tin mẫu: đưa vào ô soạn để sửa trước.
+- Xem giao diện không cần Facebook: mở trang với `?demo=1`.
