@@ -58,6 +58,36 @@ function chatSheetPages_() {
   }).map(p => ({ id: p.id, name: p.name || "Page " + p.id }));
 }
 
+// Cột I "Chat từ ngày" của sheet PAGE: chỉ hiện hội thoại có tin từ ngày này trở đi (page mới nhận về,
+// không muốn thấy hàng nghìn hội thoại cũ). Để trống = hiện tất cả.
+const CHAT_SINCE_COL_ = 9;
+let chatSinceCache_ = null;
+
+/** { pageId: thời điểm (ms) } đọc từ cột I sheet PAGE. */
+function chatSinceMap_() {
+  if (chatSinceCache_) return chatSinceCache_;
+  chatSinceCache_ = {};
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAGE_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return chatSinceCache_;
+  const n = sh.getLastRow() - 1;
+  const ids = sh.getRange(2, 1, n, 1).getValues();
+  const vals = sh.getRange(2, CHAT_SINCE_COL_, n, 1).getValues();
+  vals.forEach((r, i) => {
+    const id = String(ids[i][0] || "").trim();
+    const ms = chatParseDate_(r[0]);
+    if (/^\d+$/.test(id) && ms) chatSinceCache_[id] = ms;
+  });
+  return chatSinceCache_;
+}
+
+/** Ô ngày của sheet (Date) hoặc chữ dd/MM/yyyy, tính từ 0 giờ giờ Việt Nam. */
+function chatParseDate_(v) {
+  if (v instanceof Date && !isNaN(v)) return v.getTime();
+  const m = String(v || "").trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (!m) return 0;
+  return Date.UTC(+m[3], +m[2] - 1, +m[1]) - 7 * 3600 * 1000;
+}
+
 /** Không cần đăng nhập: App ID để trang bật Facebook Login + tên các page. */
 function chatConfig_() {
   const props = PropertiesService.getScriptProperties();
@@ -89,6 +119,10 @@ function chatSyncPins_() {
   const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAGE_SHEET_NAME);
   if (!sh || sh.getLastRow() < 2) return;
   const n = sh.getLastRow() - 1;
+  if (!String(sh.getRange(1, CHAT_SINCE_COL_).getValue() || "").trim()) {
+    sh.getRange(1, CHAT_SINCE_COL_).setValue("Chat từ ngày").setFontWeight("bold")
+      .setNote("Trang chat.maihome.net chỉ hiện hội thoại có tin từ ngày này (dd/MM/yyyy). Để trống = hiện tất cả.");
+  }
   if (!String(sh.getRange(1, CHAT_PIN_COL_).getValue() || "").trim()) {
     sh.getRange(1, CHAT_PIN_COL_).setValue("Mật khẩu chat").setFontWeight("bold")
       .setNote("Mật khẩu để mở page này trên chat.maihome.net. Gõ mật khẩu vào ô, script tự cất đi và ghi ĐÃ ĐẶT. Gõ XOA để bỏ.");
@@ -225,8 +259,10 @@ function chatThreads_(page, force) {
       lastAt: last.created_time || c.updated_time || ""
     };
   });
-  chatCachePut_(cache, key, threads, CHAT_CACHE_THREADS_SEC_);
-  return threads;
+  const since = chatSinceMap_()[page.id] || 0;
+  const shown = since ? threads.filter(t => new Date(t.updated || t.lastAt).getTime() >= since) : threads;
+  chatCachePut_(cache, key, shown, CHAT_CACHE_THREADS_SEC_);
+  return shown;
 }
 
 /** Tin nhắn của 1 hội thoại (cũ trước, mới sau). */

@@ -151,6 +151,8 @@ Nhiệm vụ: một chỗ xem và trả lời inbox mọi page trong sheet `PAGE
   lần mở trang kế tiếp script băm cất vào Script Property `CHAT_PIN_<id>`, ô chỉ còn "ĐÃ ĐẶT"; gõ `XOA` để bỏ. Trình duyệt nhớ
   mật khẩu đã nhập. Sai 10 lần/giờ thì page đó tạm khoá 1 giờ. Nút Đăng nhập Facebook chỉ hiện khi `chat/config.js`
   có `FB_LOGIN_CONFIG_ID` (app loại Business dùng Facebook Login for Business).
+- **Page chỉ dùng cho chat** (vd page mới nhận về): thêm dòng vào sheet `PAGE`, để **Bật = FALSE** để bot không đăng bài lên
+  page đó; cột I "Chat từ ngày" (dd/MM/yyyy) ẩn hội thoại cũ hơn ngày đó trên trang chat.
 - **Số in đậm cạnh page** = số khách mà tin cuối cùng là của khách (page chưa trả lời).
 - **Giới hạn 24 giờ** của Messenger: quá 24 giờ từ tin cuối của khách thì Facebook chặn tin thường, kể cả tin mẫu; trang báo rõ.
 - **Hạn mức**: danh sách hội thoại cache 30 giây/page (dùng chung mọi người), tin nhắn 8 giây; trang chỉ tự tải khi tab đang mở.
