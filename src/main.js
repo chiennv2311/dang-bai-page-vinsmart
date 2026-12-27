@@ -4,7 +4,7 @@ const CONFIG = {
   KNOWLEDGE_SHEET_NAME: "Kiến thức",
   DRIVE_FOLDER_ID: "1QwGH7uTqMG2_epuJvqw42fmRUmlsFd1_", // Thư mục lưu ảnh tải về từ Zalo
   
-  // Thư mục chứa kho ảnh mẫu Vinhomes Smart City (chỉ dùng cho tin BĐS)
+  // Thư mục kho ảnh mẫu Vinhomes Smart City: từ 27/12/2026 KHÔNG còn dùng để đăng (tin không ảnh thì đăng chữ)
   FALLBACK_IMAGE_FOLDER_ID: "1S510iW-MtVcjWAwPuWubvdHE8Bjj-byp",
   FALLBACK_IMAGE_COUNT: 3,
   
@@ -502,23 +502,11 @@ function processWaitingListings_() {
 }
 
 /**
- * Soạn bài AI cho 1 tin rao (lấy ảnh mẫu nếu không có ảnh) rồi để READY (tự đăng) hoặc DRAFTED.
+ * Soạn bài AI cho 1 tin rao (không ảnh thì đăng chữ) rồi để READY (tự đăng) hoặc DRAFTED.
  */
 function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
-  let ids = imageIds.slice();
-  let usedSampleImages = false;
-  if (ids.length === 0) {
-    try {
-      const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
-      if (fallbackIds.length > 0) {
-        ids = fallbackIds;
-        usedSampleImages = true;
-        appendNote_(sheet, rowNum, `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`);
-      }
-    } catch (fbImgErr) {
-      appendNote_(sheet, rowNum, "Không lấy được ảnh mẫu: " + fbImgErr.message);
-    }
-  }
+  // Tin Zalo không kèm ảnh thì đăng bài chỉ có chữ (không lấy ảnh từ kho ảnh mẫu nữa)
+  const ids = imageIds.slice();
   if (ids.length > 0) {
     sheet.getRange(rowNum, 7).setValue(ids.join(","));
   }
@@ -553,11 +541,9 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
         (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn" : ""));
       if (suspicious) notifySkippedListing_(rowNum, text);
     } else {
-      // Kho ảnh mẫu chỉ có ảnh Smart City: căn dự án khác thì đăng chữ, không ghép ảnh sai dự án
-      if (usedSampleImages && !rentalPageId && !/#VinhomesSmartCity(?![\p{L}\d])/iu.test(aiResult)) {
-        sheet.getRange(rowNum, 7).setValue("");
-        appendNote_(sheet, rowNum, "Bỏ ảnh mẫu Smart City vì căn thuộc dự án khác, chỉ đăng chữ");
-      }
+      // Cuối bài luôn có hashtag loại căn + dự án (vd #2pnvinhomessmartcity); không xác định được thì bỏ qua
+      const project = detectListingProject_(aiResult, text, !!rentalPageId, groupId);
+      aiResult = appendUnitProjectHashtag_(aiResult, text, project);
       sheet.getRange(rowNum, 9).setValue(aiResult);
       if (CONFIG.AUTO_PUBLISH) {
         sheet.getRange(rowNum, 8).setValue("READY");

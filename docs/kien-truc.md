@@ -87,6 +87,8 @@ Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng)
 - Thêm từ khoá mới = sửa CONFIG, không sửa code.
 - AI loại một tin có đủ giá và loại căn (`looksLikeListing_()`): bắt AI soạn lại, cả tin bán và tin thuê. Tin của người cần mua (`isBuyerRequest_()`) thì không ép. Vẫn bị loại thì gửi email "Cần xem".
 - Tin bán căn **ngoài Smart City** (vd Thăng Long Victory) vẫn đăng lên các page BAN: chỉ dùng thông tin trong tin gốc, không lấy tab Kiến thức, hashtag ở khoá CONFIG `SALE_OTHER_HASHTAGS`. Tin không kèm ảnh thì đăng chữ, không ghép ảnh mẫu Smart City.
+- Mọi tin không kèm ảnh (bán hay thuê) đều đăng bài chỉ có chữ, không lấy ảnh từ kho ảnh mẫu (từ 27/12/2026).
+- Cuối bài luôn thêm 1 hashtag loại căn + dự án, viết liền không dấu (vd `#2pnvinhomessmartcity`, `#1pnlumihanoi`, `#1pn1vinhomessmartcity` cho 1PN+1, `#studio...`), do code thêm sau khi AI soạn (`src/40_Hashtag.js`). Không xác định được loại căn hoặc dự án thì không thêm. Bí danh dự án: khoá CONFIG `PROJECT_ALIASES`.
 
 ## Đăng nhiều page (L5)
 
