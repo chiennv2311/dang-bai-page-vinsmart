@@ -101,3 +101,6 @@ button.icon { border: 0; background: none; font-size: 18px; padding: 0 6px; colo
 .spacer { flex: 1; }
 
 @media (max-width: 1100px) { .app { grid-template-columns: 200px 280px 1fr; } }
+
+.pin-box { display: flex; gap: 6px; margin-top: 10px; justify-content: center; }
+.pin-box input { width: 170px; border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; font: inherit; }

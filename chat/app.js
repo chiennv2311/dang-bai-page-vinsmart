@@ -8,12 +8,17 @@
   const $ = id => document.getElementById(id);
   const state = {
     fbToken: "", user: null, appId: CFG.FB_APP_ID || "", pages: [], pageId: "", threads: [],
-    threadId: "", thread: null, conv: null, templates: [], pendingSend: null, busy: false
+    threadId: "", thread: null, conv: null, templates: [], pendingSend: null, busy: false,
+    pins: loadPins()
   };
+  // Mật khẩu page đã nhập trên trình duyệt này (phương án không cần Facebook Login)
+  function loadPins() { try { return JSON.parse(localStorage.getItem("mhc_pins") || "{}"); } catch (e) { return {}; } }
+  function savePins() { localStorage.setItem("mhc_pins", JSON.stringify(state.pins)); }
+  const fbReady = () => DEMO || !!(window.FB && state.appId && CFG.FB_LOGIN_CONFIG_ID);
 
   // ---------- Gọi máy chủ ----------
   async function api(action, extra) {
-    const body = Object.assign({ chat: 1, action: action, fbToken: state.fbToken }, extra || {});
+    const body = Object.assign({ chat: 1, action: action, fbToken: state.fbToken, pins: state.pins }, extra || {});
     if (DEMO) return Demo.handle(body);
     if (!CFG.API_URL) throw new Error("Chưa cấu hình API_URL trong config.js");
     const res = await fetch(CFG.API_URL, {
@@ -54,8 +59,10 @@
     FB.login(r => { setAuth(r); refreshAll(); }, opt);
   }
   function logout() {
+    state.pins = {}; savePins();
     if (DEMO) { Demo.loggedIn = false; state.fbToken = ""; return refreshAll(); }
-    if (window.FB) FB.logout(() => { state.fbToken = ""; refreshAll(); });
+    if (window.FB && state.fbToken) FB.logout(() => { state.fbToken = ""; refreshAll(); });
+    else refreshAll();
   }
 
   // ---------- Vẽ giao diện ----------
@@ -86,8 +93,11 @@
       $("btnOut").onclick = logout;
       $("btnMore").onclick = login;
     } else {
-      w.innerHTML = `<button id="btnIn">Đăng nhập Facebook</button>`;
-      $("btnIn").onclick = login;
+      const n = Object.keys(state.pins).length;
+      w.innerHTML = (n ? `<span>Đã mở ${n} page trên trình duyệt này</span><button class="ghost" id="btnOut">Thoát</button>` : "") +
+        (fbReady() ? `<button id="btnIn">Đăng nhập Facebook</button>` : "");
+      if ($("btnOut")) $("btnOut").onclick = logout;
+      if ($("btnIn")) $("btnIn").onclick = login;
     }
   }
 
@@ -121,10 +131,21 @@
     if (!page) { setHtml(ul, `<li class="empty">Chọn một fanpage bên trái.</li>`); return; }
     if (page.status === "wait") { setHtml(ul, `<li class="empty">Đang kiểm tra đăng nhập Facebook...</li>`); return; }
     if (page.status === "login") {
+      const pinBox = page.pin ? `<div class="pin-box"><input id="pinInput" type="password" placeholder="Mật khẩu page" autocomplete="current-password">
+        <button class="primary" id="btnPin">Mở page</button></div>` : "";
+      const fbBox = fbReady() ? `${page.pin ? '<div class="muted" style="margin:10px 0 6px">hoặc</div>' : "<br>"}
+        <button class="${page.pin ? "" : "primary"}" id="btnLoginPage">Đăng nhập Facebook</button>
+        <div class="muted" style="margin-top:6px">Khi Facebook hỏi chọn page, nhớ tick page này.</div>` : "";
       setHtml(ul, `<li class="empty" style="display:block"><b>Chưa đăng nhập page này</b>
-        Đăng nhập Facebook bằng tài khoản đang quản lý page <i>${esc(page.name)}</i>.
-        Khi Facebook hỏi chọn page, nhớ tick page này.<br><button class="primary" id="btnLoginPage">Đăng nhập Facebook</button></li>`);
-      $("btnLoginPage").onclick = login;
+        <i>${esc(page.name)}</i><br>${pinBox}${fbBox}
+        ${!pinBox && !fbBox ? "Page chưa đặt mật khẩu chat (cột H sheet PAGE)." : ""}</li>`);
+      if ($("btnLoginPage")) $("btnLoginPage").onclick = login;
+      if ($("btnPin")) {
+        const go = () => unlockPage(page.id, $("pinInput").value);
+        $("btnPin").onclick = go;
+        $("pinInput").onkeydown = e => { if (e.key === "Enter") go(); };
+        setTimeout(() => $("pinInput") && $("pinInput").focus(), 0);
+      }
       return;
     }
     if (page.status === "no_token") {
@@ -194,12 +215,27 @@
   }
 
   // ---------- Hành động ----------
+  async function unlockPage(id, pin) {
+    pin = String(pin || "").trim();
+    if (!pin) return;
+    state.pins[id] = pin; savePins();
+    await refreshAll();
+    const p = state.pages.find(x => x.id === id);
+    if (p && p.status === "ok") toast("Đã mở page trên trình duyệt này.");
+  }
+
+  function applyPinResult(s) {
+    (s.pinBad || []).forEach(id => { delete state.pins[id]; toast("Mật khẩu page không đúng hoặc đang tạm khoá.", true); });
+    if ((s.pinBad || []).length) savePins();
+  }
+
   async function refreshAll() {
     renderWho();
     try {
       const s = await api("summary");
+      applyPinResult(s);
       state.user = s.user;
-      state.pages = s.pages;
+      state.pages = s.pages.map(p => Object.assign({ pin: (state.pages.find(x => x.id === p.id) || {}).pin }, p));
       renderWho();
       if (!state.pageId || !state.pages.some(p => p.id === state.pageId)) {
         const first = state.pages.find(p => p.status === "ok") || state.pages[0];
@@ -360,7 +396,6 @@
       state.pages = cfg.pages.map(p => Object.assign({ status: "wait", pending: 0 }, p));
       renderPages();
     } catch (e) { toast(e.message, true); }
-    if (!DEMO && !state.appId) toast("Chưa có App ID Facebook (Script Property CHAT_FB_APP_ID).", true);
     await loadFbSdk(state.appId);
     await refreshAll();
     loadTemplates();
@@ -374,6 +409,7 @@
   async function refreshSummaryQuiet() {
     try {
       const s = await api("summary");
+      applyPinResult(s);
       s.pages.forEach(np => {
         const p = state.pages.find(x => x.id === np.id);
         if (p) Object.assign(p, np); else state.pages.push(np);
@@ -392,6 +428,7 @@
       { id: "1454434891095124", name: "Cho Thuê Căn Hộ Vinhomes Smart City" }
     ],
     allowed: ["153864567804865", "987983447742669", "1454434891095124"],
+    pinOf: { "1046688345188157": "123456" },
     tpl: [{ label: "Chào", text: "Dạ em chào anh/chị {ten}, em là Mai bên Mai BĐS ạ." },
       { label: "Xin SĐT", text: "Anh/chị cho em xin số điện thoại để em gọi tư vấn kỹ hơn nhé ạ." },
       { label: "Hẹn xem nhà", text: "Anh/chị muốn đi xem nhà khung giờ nào ạ?" }],
@@ -421,11 +458,13 @@
       await new Promise(r => setTimeout(r, 150));
       const ok = o => Object.assign({ ok: true }, o);
       const fail = (m, code) => { const e = new Error(m); e.code = code; throw e; };
-      const allowed = this.loggedIn ? this.allowed : [];
-      if (b.action === "config") return ok({ appId: "", pages: this.pages });
+      const allowed = (this.loggedIn ? this.allowed : []).slice();
+      const pinBad = [];
+      Object.keys(b.pins || {}).forEach(id => { if (this.pinOf[id] && this.pinOf[id] === b.pins[id]) allowed.push(id); else pinBad.push(id); });
+      if (b.action === "config") return ok({ appId: "", pages: this.pages.map(p => Object.assign({ pin: !!this.pinOf[p.id] }, p)) });
       if (b.action === "templates") return ok({ templates: this.tpl });
       if (b.action === "saveTemplates") { this.tpl = b.templates; return ok({ templates: this.tpl }); }
-      if (b.action === "summary") return ok({
+      if (b.action === "summary") return ok({ pinBad: pinBad,
         user: this.loggedIn ? { id: "1", name: "Chiến Nguyễn" } : null,
         pages: this.pages.map(p => allowed.includes(p.id)
           ? Object.assign({}, p, { status: "ok", pending: this.threadsOf(p.id).filter(c => !c.msgs[c.msgs.length - 1].mine).length })

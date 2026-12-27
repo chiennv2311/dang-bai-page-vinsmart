@@ -145,6 +145,10 @@ Nhiệm vụ: một chỗ xem và trả lời inbox mọi page trong sheet `PAGE
   rồi dán vào sheet `PAGE` như cũ; luồng đăng bài không đổi.
 - **App Meta**: Script Property `CHAT_FB_APP_ID` (hoặc `FB_APP_ID`). App ở chế độ Development thì chỉ người có vai trò
   trong app (Admin/Developer/Tester) đăng nhập được.
+- **Mật khẩu page (không cần Facebook Login)**: gõ mật khẩu (từ 6 ký tự) vào cột H "Mật khẩu chat" của sheet `PAGE`;
+  lần mở trang kế tiếp script băm cất vào Script Property `CHAT_PIN_<id>`, ô chỉ còn "ĐÃ ĐẶT"; gõ `XOA` để bỏ. Trình duyệt nhớ
+  mật khẩu đã nhập. Sai 10 lần/giờ thì page đó tạm khoá 1 giờ. Nút Đăng nhập Facebook chỉ hiện khi `chat/config.js`
+  có `FB_LOGIN_CONFIG_ID` (app loại Business dùng Facebook Login for Business).
 - **Số in đậm cạnh page** = số khách mà tin cuối cùng là của khách (page chưa trả lời).
 - **Giới hạn 24 giờ** của Messenger: quá 24 giờ từ tin cuối của khách thì Facebook chặn tin thường, kể cả tin mẫu; trang báo rõ.
 - **Hạn mức**: danh sách hội thoại cache 30 giây/page (dùng chung mọi người), tin nhắn 8 giây; trang chỉ tự tải khi tab đang mở.

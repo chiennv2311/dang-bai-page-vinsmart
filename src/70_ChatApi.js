@@ -23,13 +23,14 @@ const CHAT_THREAD_LIMIT_ = 40;
 function handleChatRequest_(req) {
   try {
     const action = String(req.action || "");
-    if (action === "config") return createJsonResponse(chatConfig_());
+    if (action === "config") { chatSyncPins_(); return createJsonResponse(chatConfig_()); }
 
     const access = chatAccess_(req.fbToken);
+    chatAddPinAccess_(access, req.pins);
     if (action === "summary") return createJsonResponse(chatSummary_(access));
     if (action === "templates") return createJsonResponse({ ok: true, templates: chatTemplates_() });
     if (action === "saveTemplates") {
-      if (!access.allowedIds.length) return chatError_("Chưa đăng nhập Facebook có quyền với page nào.");
+      if (!access.allowedIds.length) return chatError_("Chưa đăng nhập page nào.");
       return createJsonResponse({ ok: true, templates: chatSaveTemplates_(req.templates) });
     }
 
@@ -63,8 +64,71 @@ function chatConfig_() {
   return {
     ok: true,
     appId: props.getProperty("CHAT_FB_APP_ID") || props.getProperty("FB_APP_ID") || "",
-    pages: chatSheetPages_()
+    pages: chatSheetPages_().map(p => Object.assign({}, p, { pin: chatHasPin_(p.id) }))
   };
+}
+
+// ---------- Mật khẩu từng page (phương án không cần Facebook Login) ----------
+// Đặt mật khẩu: gõ vào cột H "Mật khẩu chat" của sheet PAGE. Lượt gọi kế tiếp chuyển nó vào Script Properties
+// (CHAT_PIN_<id>, chỉ lưu bản băm) và ô chỉ còn "ĐÃ ĐẶT". Xoá mật khẩu: gõ XOA vào ô.
+// Trình duyệt nhớ mật khẩu đã nhập (localStorage) nên lần sau mở lại không phải nhập.
+const CHAT_PIN_COL_ = 8;
+const CHAT_PIN_MAX_FAIL_ = 10; // sai quá số lần này trong 1 giờ thì khoá page đó 1 giờ
+
+function chatPinHash_(pageId, pin) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256, "mhc|" + pageId + "|" + String(pin).trim()));
+}
+
+function chatHasPin_(pageId) {
+  return !!PropertiesService.getScriptProperties().getProperty("CHAT_PIN_" + pageId);
+}
+
+/** Đọc cột H sheet PAGE: mật khẩu mới thì băm cất vào Script Properties, ô ghi "ĐÃ ĐẶT". */
+function chatSyncPins_() {
+  const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(PAGE_SHEET_NAME);
+  if (!sh || sh.getLastRow() < 2) return;
+  const n = sh.getLastRow() - 1;
+  if (!String(sh.getRange(1, CHAT_PIN_COL_).getValue() || "").trim()) {
+    sh.getRange(1, CHAT_PIN_COL_).setValue("Mật khẩu chat").setFontWeight("bold")
+      .setNote("Mật khẩu để mở page này trên chat.maihome.net. Gõ mật khẩu vào ô, script tự cất đi và ghi ĐÃ ĐẶT. Gõ XOA để bỏ.");
+  }
+  const ids = sh.getRange(2, 1, n, 1).getValues();
+  const pins = sh.getRange(2, CHAT_PIN_COL_, n, 1).getValues();
+  const props = PropertiesService.getScriptProperties();
+  pins.forEach((r, i) => {
+    const id = String(ids[i][0] || "").trim();
+    const v = String(r[0] || "").trim();
+    if (!/^\d+$/.test(id) || !v || v === "ĐÃ ĐẶT") return;
+    const cell = sh.getRange(i + 2, CHAT_PIN_COL_);
+    if (v.toUpperCase() === "XOA") { props.deleteProperty("CHAT_PIN_" + id); cell.setValue(""); return; }
+    if (v.length < 6) { cell.setValue("").setNote("Mật khẩu cần ít nhất 6 ký tự, chưa lưu."); return; }
+    props.setProperty("CHAT_PIN_" + id, chatPinHash_(id, v));
+    cell.setValue("ĐÃ ĐẶT").setNote(null);
+  });
+}
+
+/** Thêm các page mà trình duyệt gửi đúng mật khẩu vào danh sách được dùng. */
+function chatAddPinAccess_(access, pins) {
+  if (!pins || typeof pins !== "object") return;
+  const props = PropertiesService.getScriptProperties();
+  const cache = CacheService.getScriptCache();
+  access.pinOk = []; access.pinBad = [];
+  Object.keys(pins).slice(0, 20).forEach(id => {
+    if (!/^\d+$/.test(id)) return;
+    const saved = props.getProperty("CHAT_PIN_" + id);
+    if (!saved) { access.pinBad.push(id); return; }
+    const failKey = "chatPinFail_" + id;
+    const fails = Number(cache.get(failKey) || 0);
+    if (fails >= CHAT_PIN_MAX_FAIL_) { access.pinBad.push(id); return; }
+    if (chatPinHash_(id, pins[id]) === saved) {
+      access.pinOk.push(id);
+      if (access.allowedIds.indexOf(id) < 0) access.allowedIds.push(id);
+    } else {
+      cache.put(failKey, String(fails + 1), 3600);
+      access.pinBad.push(id);
+    }
+  });
 }
 
 /**
@@ -98,7 +162,7 @@ function chatRequirePage_(access, pageId) {
   const id = String(pageId || "");
   const page = chatSheetPages_().filter(p => p.id === id)[0];
   if (!page) throw chatErr_("Page không có trong danh sách.", "NO_PAGE");
-  if (access.allowedIds.indexOf(id) < 0) throw chatErr_("Cần đăng nhập Facebook có quyền với page này.", "LOGIN");
+  if (access.allowedIds.indexOf(id) < 0) throw chatErr_("Cần đăng nhập page này.", "LOGIN");
   const token = getPageTokenOrEmpty_(pageTokenProp_(id));
   if (!token) throw chatErr_("Page chưa có token trong sheet PAGE.", "NO_TOKEN");
   return { id: id, name: page.name, token: token };
@@ -127,7 +191,7 @@ function chatSummary_(access) {
     }
     return item;
   });
-  return { ok: true, user: access.user, pages: pages };
+  return { ok: true, user: access.user, pages: pages, pinOk: access.pinOk || [], pinBad: access.pinBad || [] };
 }
 
 /** Danh sách hội thoại của page, mới nhất trước. Cache ngắn, dùng chung cho mọi người đang mở trang. */
