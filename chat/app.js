@@ -88,9 +88,16 @@
     }
   }
 
+  // Vẽ lại một khối chỉ khi nội dung đổi, để ảnh không nháy và nút bấm không bị thay giữa chừng
+  function setHtml(el, html) {
+    if (el._html === html) return false;
+    el._html = html; el.innerHTML = html;
+    return true;
+  }
+
   function renderPages() {
     const ul = $("pageList");
-    ul.innerHTML = state.pages.map(p => {
+    setHtml(ul, state.pages.map(p => {
       const off = p.status !== "ok";
       let right = "";
       if (p.status === "ok") right = `<span class="badge ${p.pending ? "" : "zero"}">${p.pending}</span>`;
@@ -99,7 +106,7 @@
       else right = `<span class="tag grey" title="${esc(p.error)}">Lỗi</span>`;
       return `<li data-id="${esc(p.id)}" class="${p.id === state.pageId ? "active" : ""} ${off ? "off" : ""}" title="${esc(p.name)}">
         <span class="pavatar">${esc(initials(p.name))}</span><span class="pname">${esc(p.name)}</span>${right}</li>`;
-    }).join("") || `<li class="empty">Sheet PAGE chưa có page nào.</li>`;
+    }).join("") || `<li class="empty">Sheet PAGE chưa có page nào.</li>`);
     ul.querySelectorAll("li[data-id]").forEach(li => li.onclick = () => selectPage(li.dataset.id));
   }
 
@@ -107,29 +114,29 @@
     const ul = $("threadList");
     const page = state.pages.find(p => p.id === state.pageId);
     $("threadTitle").textContent = page ? "Khách nhắn tin" : "Khách nhắn tin";
-    if (!page) { ul.innerHTML = `<li class="empty">Chọn một fanpage bên trái.</li>`; return; }
+    if (!page) { setHtml(ul, `<li class="empty">Chọn một fanpage bên trái.</li>`); return; }
     if (page.status === "login") {
-      ul.innerHTML = `<li class="empty" style="display:block"><b>Chưa đăng nhập page này</b>
+      setHtml(ul, `<li class="empty" style="display:block"><b>Chưa đăng nhập page này</b>
         Đăng nhập Facebook bằng tài khoản đang quản lý page <i>${esc(page.name)}</i>.
-        Khi Facebook hỏi chọn page, nhớ tick page này.<br><button class="primary" id="btnLoginPage">Đăng nhập Facebook</button></li>`;
+        Khi Facebook hỏi chọn page, nhớ tick page này.<br><button class="primary" id="btnLoginPage">Đăng nhập Facebook</button></li>`);
       $("btnLoginPage").onclick = login;
       return;
     }
     if (page.status === "no_token") {
-      ul.innerHTML = `<li class="empty" style="display:block"><b>Page chưa có token</b>Dán token vào sheet PAGE của bot đăng bài.</li>`;
+      setHtml(ul, `<li class="empty" style="display:block"><b>Page chưa có token</b>Dán token vào sheet PAGE của bot đăng bài.</li>`);
       return;
     }
     if (page.status === "error") {
-      ul.innerHTML = `<li class="empty" style="display:block"><b>Không đọc được inbox</b>${esc(page.error)}</li>`;
+      setHtml(ul, `<li class="empty" style="display:block"><b>Không đọc được inbox</b>${esc(page.error)}</li>`);
       return;
     }
     const q = $("search").value.trim().toLowerCase();
     const list = state.threads.filter(t => !q || (t.name + " " + t.snippet).toLowerCase().includes(q));
-    ul.innerHTML = list.map(t => `<li data-id="${esc(t.id)}" class="${t.id === state.threadId ? "active" : ""} ${t.waiting ? "wait" : ""}">
+    setHtml(ul, list.map(t => `<li data-id="${esc(t.id)}" class="${t.id === state.threadId ? "active" : ""} ${t.waiting ? "wait" : ""}">
       <span class="avatar" style="background:${colorOf(t.psid || t.name)}">${esc(initials(t.name))}</span>
       <span class="tinfo"><span class="row1"><span class="tname">${esc(t.name)}</span><span class="ttime">${esc(shortTime(t.updated))}</span></span>
       <span class="snip">${esc(t.snippet || "(tệp đính kèm)")}</span></span>${t.waiting ? '<span class="dot" title="Chưa trả lời"></span>' : ""}</li>`).join("")
-      || `<li class="empty">${q ? "Không tìm thấy khách phù hợp." : "Page chưa có tin nhắn nào."}</li>`;
+      || `<li class="empty">${q ? "Không tìm thấy khách phù hợp." : "Page chưa có tin nhắn nào."}</li>`);
     ul.querySelectorAll("li[data-id]").forEach(li => li.onclick = () => selectThread(li.dataset.id));
   }
 
@@ -141,8 +148,8 @@
     const chip = $("chip24");
     const canType = !!(t && c);
     $("input").disabled = !canType; $("btnSend").disabled = !canType;
-    if (!t) { chip.classList.add("hidden"); box.innerHTML = ""; renderTemplates(); return; }
-    if (!c) { box.innerHTML = `<div class="empty">Đang tải tin nhắn...</div>`; renderTemplates(); return; }
+    if (!t) { chip.classList.add("hidden"); setHtml(box, ""); renderTemplates(); return; }
+    if (!c) { setHtml(box, `<div class="empty">Đang tải tin nhắn...</div>`); renderTemplates(); return; }
     chip.classList.remove("hidden");
     chip.classList.toggle("warn", !c.within24h);
     chip.textContent = c.within24h ? "Trong 24 giờ, nhắn được" : "Quá 24 giờ, Messenger có thể chặn tin";
@@ -153,16 +160,17 @@
       lastAt = at;
       let inner = esc(m.text);
       (m.files || []).forEach(f => {
-        if (f.type === "image" && f.url) inner += `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.preview || f.url)}" alt=""></a>`;
+        if (f.type === "image" && f.url) inner += `<a href="${esc(f.url)}" target="_blank" rel="noopener"><img src="${esc(f.preview || f.url)}" alt="Ảnh" onerror="this.replaceWith('📷 Xem ảnh')"></a>`;
         else if (f.type === "video" && f.url) inner += `<video src="${esc(f.url)}" controls preload="none" poster="${esc(f.preview)}"></video>`;
         else if (f.url) inner += `<a href="${esc(f.url)}" target="_blank" rel="noopener">📎 ${esc(f.name || "Tệp đính kèm")}</a>`;
       });
       if (m.sticker && !inner) inner = `<img src="${esc(m.sticker)}" alt="sticker" style="max-width:90px">`;
-      html += `<div class="msg ${m.mine ? "mine" : ""}" title="${esc(fullTime(m.at))}">${inner || "<i>(tin không hiển thị được)</i>"}</div>`;
+      const media = !m.text && (m.files || []).some(f => f.type !== "file");
+      html += `<div class="msg ${m.mine ? "mine" : ""} ${media ? "media" : ""}" title="${esc(fullTime(m.at))}">${inner || "<i>(tin không hiển thị được)</i>"}</div>`;
     });
     const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
-    box.innerHTML = html || `<div class="empty">Chưa có tin nhắn.</div>`;
-    if (atBottom || box.dataset.tid !== t.id) box.scrollTop = box.scrollHeight;
+    const changed = setHtml(box, html || `<div class="empty">Chưa có tin nhắn.</div>`);
+    if (changed && atBottom || box.dataset.tid !== t.id) box.scrollTop = box.scrollHeight;
     box.dataset.tid = t.id;
     renderTemplates();
   }
@@ -170,9 +178,9 @@
   function renderTemplates() {
     const el = $("tplList");
     const ready = !!(state.thread && state.conv);
-    el.innerHTML = state.templates.map((t, i) =>
+    setHtml(el, state.templates.map((t, i) =>
       `<button data-i="${i}" title="${esc(t.text)}" ${ready ? "" : "disabled"}>${esc(t.label || t.text.slice(0, 18))}</button>`).join("")
-      || `<span class="muted">Chưa có tin mẫu. Bấm "Cài tin mẫu" để thêm.</span>`;
+      || `<span class="muted">Chưa có tin mẫu. Bấm "Cài tin mẫu" để thêm.</span>`);
     el.querySelectorAll("button[data-i]").forEach(b => {
       b.onclick = () => quickSend(state.templates[+b.dataset.i]);
       b.oncontextmenu = e => { e.preventDefault(); $("input").value = fillTpl(state.templates[+b.dataset.i].text); $("input").focus(); };
