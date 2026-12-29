@@ -162,3 +162,4 @@ Nhiệm vụ: một chỗ xem và trả lời inbox mọi page trong sheet `PAGE
 
 ## Sửa bài đã đăng (29/12/2026)
 - Sheet Queue: viết nội dung đúng vào cột I, giữ cột K, bỏ tích J, đổi Status thành SUA_BAI. Lượt chạy kế tiếp bot sửa mọi bài trong cột K (src/45_EditPost.js), xong đổi về POSTED; lỗi thì LOI_SUA_BAI.
+- Gỡ bài đã đăng: bỏ tích J, đổi Status thành GO_BAI. Bot xóa mọi bài ở cột K khỏi page, xong đổi DA_GO; lỗi thì LOI_GO_BAI.

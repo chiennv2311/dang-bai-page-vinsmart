@@ -345,6 +345,7 @@ function runAutomationPipelineCore_(lockWaitMs) {
     publishApprovedPostsToFacebook();
     try {
       processPostEdits_(); // Status SUA_BAI: sửa nội dung bài đã đăng theo cột I
+      processPostDeletes_(); // Status GO_BAI: gỡ bài đã đăng ở cột K khỏi page
     } catch (editErr) {
       Logger.log("Lỗi sửa bài đã đăng: " + editErr.message);
     }
@@ -906,6 +907,7 @@ function publishApprovedPostsToFacebook() {
     const noteRaw = String(values[i][11] || "").trim();    // L: Note
 
     if (status.toUpperCase() === "POSTED" || status === "IGNORED" || status === "MERGED" || status === "WAITING") continue;
+    if (/^(SUA_BAI|GO_BAI|DA_GO|LOI_SUA_BAI|LOI_GO_BAI|HOLD)$/i.test(status)) continue; // bài đã đăng đang sửa/gỡ: không đăng lại
     if (!isApproved && status !== "READY") continue;
 
     const fileIds = driveIdsRaw
