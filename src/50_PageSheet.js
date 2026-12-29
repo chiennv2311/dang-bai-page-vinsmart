@@ -153,7 +153,7 @@ function applyUserTokenToSheet_(sh, userToken) {
 // Tòa thuộc Vinhomes Smart City: G1, G2, G3 (Sola Park); GS; SA; TK/Tonkin; Mas/Masteri; I1-I5; S1-S4;
 // A1-A3 (Lumiere Evergreen); TC (Canopy). Nhóm chỉ đăng page Lumi thì S1-S4 vẫn hiểu là tòa Lumi.
 const VSC_TOWER_RE_ = /(^|[^\p{L}\d])(g[1-3]|gs\d*|sa\d*|tk\d*|tonkin|mas(teri)?|i[1-5]|a[1-3]|tc\d*|canopy|sola\s*park|sakura|sapphire|lumi[eè]re|smart\s*city|vinsmart|vhsmc)(?![\p{L}\d])/iu;
-const S_TOWER_RE_ = /(^|[^\p{L}\d])s[1-4](?![\p{L}\d])/iu;
+const S_TOWER_RE_ = /(^|[^\p{L}\d])s[1-4]([.\-]?0\d)?(?![\p{L}\d])/iu; // S4, S403, S4.03
 const LUMI_RE_ = /(^|[^\p{L}\d])lumi(?![\p{L}\d])/iu; // "Lumi" nhưng không phải "Lumiere"
 
 /** "Vinhomes Smart City" | "Lumi Hà Nội" | "" (không rõ) theo nội dung tin cho thuê. */
@@ -179,6 +179,8 @@ function isLumiOnlyGroup_(groupId) {
  */
 function getRentalTargets_(groupId, project) {
   const route = getPageTargets_("THUE", groupId);
+  // Nhóm chưa gắn page cho thuê nào và tin không rõ dự án: mặc định Smart City (dự án chính của bot)
+  if (!project && !route.targets.length) project = "Vinhomes Smart City";
   if (project === "Vinhomes Smart City") {
     let targets = route.targets.filter(t => t.pageId !== CONFIG.LUMI_PAGE_ID);
     if (!targets.length) {
