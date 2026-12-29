@@ -539,6 +539,10 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
     // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn.
     if (suspicious && !isBuyerRequest_(text)) aiResult = compose(true);
+    // Bài cụt (thiếu dòng liên hệ 📞): soạn lại 1 lần, vẫn cụt thì báo lỗi, không đăng (29/12/2026)
+    const truncated = r => !r.startsWith("SKIP_NOT_BDS") && r.indexOf("📞") < 0;
+    if (truncated(aiResult)) aiResult = compose(true);
+    if (truncated(aiResult)) throw new Error("bài AI soạn bị cụt (thiếu dòng liên hệ), không đăng");
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
     }

@@ -52,9 +52,12 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
       const code = response.getResponseCode();
       const text = response.getContentText();
       if (code === 200) {
-        const out = JSON.parse(text).candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-        if (out) return out;
-        lastError = "Gemini không trả về nội dung";
+        // Ghép mọi phần trả về; bài dừng giữa chừng (MAX_TOKENS, SAFETY...) thì coi là lỗi, không đăng bài cụt (29/12/2026)
+        const cand = JSON.parse(text).candidates?.[0];
+        const out = (cand?.content?.parts || []).map(p => p.text || "").join("").trim();
+        const finish = cand?.finishReason || "";
+        if (out && (!finish || finish === "STOP")) return out;
+        lastError = out ? `Gemini dừng giữa chừng (${finish}), bài bị cụt` : "Gemini không trả về nội dung";
       } else {
         lastError = `HTTP ${code}: ${text.slice(0, 200)}`;
       }
