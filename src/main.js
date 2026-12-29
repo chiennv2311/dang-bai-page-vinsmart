@@ -303,6 +303,11 @@ function runAutomationPipeline(lockWaitMs) {
     }
     publishApprovedPostsToFacebook();
     try {
+      processPostEdits_(); // Status SUA_BAI: sửa nội dung bài đã đăng theo cột I
+    } catch (editErr) {
+      Logger.log("Lỗi sửa bài đã đăng: " + editErr.message);
+    }
+    try {
       maybeSendDailyReport_(); // email báo cáo đăng bài hằng ngày (giờ và người nhận ở sheet BAO_CAO)
     } catch (dailyErr) {
       Logger.log("Lỗi gửi email báo cáo ngày: " + dailyErr.message);

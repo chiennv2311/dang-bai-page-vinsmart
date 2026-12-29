@@ -159,3 +159,6 @@ Nhiệm vụ: một chỗ xem và trả lời inbox mọi page trong sheet `PAGE
 - **Hạn mức**: danh sách hội thoại cache 30 giây/page (dùng chung mọi người), tin nhắn 8 giây; trang chỉ tự tải khi tab đang mở.
 - Bấm tin mẫu: gửi sau 2 giây, kịp bấm Hủy. Chuột phải vào tin mẫu: đưa vào ô soạn để sửa trước.
 - Xem giao diện không cần Facebook: mở trang với `?demo=1`.
+
+## Sửa bài đã đăng (29/12/2026)
+- Sheet Queue: viết nội dung đúng vào cột I, giữ cột K, bỏ tích J, đổi Status thành SUA_BAI. Lượt chạy kế tiếp bot sửa mọi bài trong cột K (src/45_EditPost.js), xong đổi về POSTED; lỗi thì LOI_SUA_BAI.
