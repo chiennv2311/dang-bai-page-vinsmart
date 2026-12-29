@@ -639,6 +639,7 @@ ${skipRules}
   + KHÔNG lấy vị trí, phân khu, tiện ích từ [CƠ SỞ KIẾN THỨC DỰ ÁN], KHÔNG viết căn này thuộc Vinhomes Smart City.
   + Thay dòng hashtag cuối bài bằng: ${otherHashtags}
 - Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy).
+- Tin có chữ "Lumi" (không phải Lumiere, Lumière) kèm tòa S hoặc P (vd Lumi S1, Lumi S5, Lumi P1) là căn dự án Lumi Hà Nội, KHÔNG thuộc Vinhomes Smart City: soạn như căn dự án khác (ghi Dự án: Lumi Hà Nội). Tòa S1 đến S4 không kèm chữ Lumi là The Sapphire của Vinhomes Smart City.
 - Tin không ghi tên dự án thì coi là căn ở Vinhomes Smart City; mã tòa không có trong cơ sở kiến thức thì giữ nguyên như tin gốc, không tự suy ra phân khu.
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 

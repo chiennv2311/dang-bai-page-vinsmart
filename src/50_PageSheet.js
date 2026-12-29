@@ -174,7 +174,8 @@ function isLumiOnlyGroup_(groupId) {
 
 /**
  * Page đích cho tin cho thuê theo dự án của tin: căn Vinhomes Smart City không lên page Lumi
- * (nhóm không gắn page cho thuê Smart City nào thì vẫn đưa lên page cho thuê Smart City), căn Lumi chỉ lên page Lumi.
+ * (nhóm không gắn page cho thuê Smart City nào thì vẫn đưa lên page cho thuê Smart City), căn Lumi chỉ lên page Lumi
+ * (nhóm không gắn page Lumi thì vẫn lên page Lumi). Lumi = có chữ "Lumi" (không phải Lumiere); S1–S4 đứng riêng là Smart City.
  */
 function getRentalTargets_(groupId, project) {
   const route = getPageTargets_("THUE", groupId);
@@ -192,6 +193,12 @@ function getRentalTargets_(groupId, project) {
   if (project === "Lumi Hà Nội") {
     const lumi = route.targets.filter(t => t.pageId === CONFIG.LUMI_PAGE_ID);
     if (lumi.length) return { targets: lumi, noToken: route.noToken };
+    // Nhóm chưa gắn vào page Lumi (vd nhóm Smart City có tin Lumi S5): vẫn lên page cho thuê Lumi nếu page đang bật
+    const lumiRow = getPageRows_().find(p => p.on && p.type === "THUE" && p.id === CONFIG.LUMI_PAGE_ID);
+    if (lumiRow) {
+      const t = { pageId: lumiRow.id, tokenProp: pageTokenProp_(lumiRow.id), label: lumiRow.name || "Page " + lumiRow.id };
+      if (getPageTokenOrEmpty_(t.tokenProp)) return { targets: [t], noToken: route.noToken };
+    }
   }
   return route;
 }
