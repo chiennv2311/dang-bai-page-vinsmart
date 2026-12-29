@@ -405,7 +405,8 @@ function processNewMessagesWithAI() {
     }
 
     // ================= LUỒNG TIN RAO BĐS (VINHOMES) =================
-    if (combinedText.length < 25) {
+    // Tin ngắn vẫn đi tiếp nếu có đủ giá và loại căn (vd "2N Mas B NB — 10,5tr")
+    if (combinedText.length < 25 && !looksLikeListing_(combinedText)) {
       items.forEach(it => {
         sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
         sheet.getRange(it.rowIndex, 12).setValue("Tin quá ngắn / không phải tin rao BĐS");
@@ -418,7 +419,7 @@ function processNewMessagesWithAI() {
     }
 
     // Nhiều tin rao (text dài) gửi liền nhau: mỗi tin là 1 bài riêng, chia ảnh theo thứ tự
-    const listings = items.filter(it => it.text.length >= 25);
+    const listings = items.filter(it => it.text.length >= 25 || looksLikeListing_(it.text));
     if (listings.length > 1) {
       splitMultiListingCluster_(sheet, items, listings);
       PropertiesService.getScriptProperties().setProperty(LAST_SPLIT_LISTING_KEY, String(Date.now()));
@@ -521,7 +522,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   const fromRentalGroup = isRentalGroup_(groupId);
   if (fromRentalGroup || isRentalListing_(text)) {
     try {
-      rentalPageId = getRentalPageId_(groupId);
+      rentalPageId = getRentalPageId_(groupId, text);
     } catch (rentErr) {
       appendNote_(sheet, rowNum, "Không đăng được page cho thuê, tạm soạn như tin thường: " + rentErr.message);
     }
@@ -536,7 +537,8 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
     // Riêng tin của người CẦN MUA thì không ép. Vẫn bị loại thì báo email để người quyết định.
     const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
-    if (suspicious && (rentalPageId || !isBuyerRequest_(text))) aiResult = compose(true);
+    // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn.
+    if (suspicious && !isBuyerRequest_(text)) aiResult = compose(true);
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
     }
@@ -576,9 +578,9 @@ function looksLikeListing_(text) {
   return (prices.length > 0 || labeledPrice) && prices.length <= 4 && unit;
 }
 
-/** Tin của người đi tìm mua (vd "cần mua 2PN tài chính 3 tỷ"), không phải tin rao bán. */
+/** Tin của người đi tìm mua / tìm thuê (vd "cần mua 2PN tài chính 3 tỷ", "khách em tìm thuê studio"), không phải tin rao. */
 function isBuyerRequest_(text) {
-  return /(cần|muốn|tìm|hỏi)\s+mua|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)/iu.test(String(text || ""));
+  return /(cần|muốn|tìm|hỏi)\s+(mua|thuê)|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|khách\s+(em\s+|mình\s+|bên\s+em\s+)?(cần\s+|đang\s+)?tìm|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)/iu.test(String(text || ""));
 }
 
 /** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
@@ -619,7 +621,7 @@ function callGeminiRewriteBDS(rawText, knowledgeBase, forceListing) {
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ được sử dụng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] và kiến thức chuẩn trong [CƠ SỞ KIẾN THỨC DỰ ÁN] dưới đây để viết bài.
 2. TUYỆT ĐỐI KHÔNG tự ý bịa đặt, suy diễn hoặc gán ghép sai phân khu, sai chủ đầu tư, sai vị trí hoặc tiện ích không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] (Ví dụ: Sola Park là Imperia Smart City giai đoạn 2 của MIK Group gần cổng số 1 Đại lộ Thăng Long, tuyệt đối không nhầm sang phân khu khác).
-3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
+3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, 1N / 2N / 3N là 1PN / 2PN / 3PN, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
 4. Mã tòa, mã căn, loại sổ (sổ hồng, sổ đỏ, HĐMB) ở tiêu đề và thân bài phải đúng như tin gốc. KHÔNG tự suy mã tòa từ tên phân khu (vd tin gốc ghi "Sakura" thì không được viết "SA1"); tin gốc chỉ ghi "Sổ" thì viết "sẵn sổ", không đổi thành sổ đỏ hay sổ hồng. Không thêm bất kỳ chi tiết nào tin gốc không có.
 5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (bao phí, phí dịch vụ, miễn phí dịch vụ, phí sang tên...).
 
@@ -684,14 +686,31 @@ ${rawText}
 }
 
 /**
- * Tin cho thuê: có dấu hiệu cho thuê (cho thuê, giá thuê, .../tháng) và không có dấu hiệu bán.
+ * Tin cho thuê: có dấu hiệu cho thuê (cho thuê, giá thuê, .../tháng), hoặc giá ghi bằng triệu dưới
+ * RENTAL_MAX_PRICE_TRIEU (mặc định 30 triệu, vd "12,5tr", "12tr5", "9 triệu") vì căn bán luôn tính bằng tỷ.
+ * Có dấu hiệu bán (bán, tỷ, chuyển nhượng, sổ đỏ, HĐMB, thu về) thì không phải tin thuê.
  */
 function isRentalListing_(text) {
   const t = String(text || "").toLowerCase();
-  const rental = /cho\s*thu[eê]|giá\s*thu[eê]|cần\s*thu[eê]|thu[eê]\s*(dài|ngắn)\s*hạn|\d\s*(tr|triệu|trieu)\s*\/\s*(th|tháng)|\/\s*tháng/u.test(t);
-  if (!rental) return false;
   const sale = /(^|[^\p{L}])(bán|tỷ|tỉ|ty)([^\p{L}]|$)|chuyển\s*nhượng|sổ\s*đỏ|hđmb|thu\s*về/u.test(t);
-  return !sale;
+  if (sale) return false;
+  const rental = /cho\s*thu[eê]|giá\s*thu[eê]|cần\s*thu[eê]|thu[eê]\s*(dài|ngắn)\s*hạn|\d\s*(tr|triệu|trieu)\s*\/\s*(th|tháng)|\/\s*tháng/u.test(t);
+  if (rental) return true;
+  const maxTrieu = Number(getSheetConfig_("RENTAL_MAX_PRICE_TRIEU", 30)) || 30;
+  return listPricesTrieu_(t).some(v => v > 0 && v < maxTrieu);
+}
+
+/** Các mức giá ghi bằng triệu trong tin: "12,5tr" -> 12.5, "12tr5" -> 12.5, "9 triệu" -> 9. */
+function listPricesTrieu_(text) {
+  const out = [];
+  const re = /(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|trieu)(\d)?(?![\p{L}])/giu;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    let v = parseFloat(m[1].replace(",", "."));
+    if (m[2]) v = Math.floor(v) + Number(m[2]) / 10;
+    if (!isNaN(v)) out.push(v);
+  }
+  return out;
 }
 
 /**
@@ -728,8 +747,10 @@ function isLegacyRentalGroup_(groupId) {
 /**
  * ID page cho thuê đầu tiên nhận được tin này (đã có token), không có thì "" (soạn như tin thường).
  */
-function getRentalPageId_(groupId) {
-  const targets = getPageTargets_("THUE", groupId).targets;
+function getRentalPageId_(groupId, text) {
+  // Cùng cách chọn page như lúc đăng: nhóm chưa gắn page cho thuê nào mà tin là căn Smart City
+  // thì vẫn lên page cho thuê Smart City (trước đây trả "" nên tin thuê bị soạn như tin bán).
+  const targets = getRentalTargets_(groupId, detectRentalProject_(text, groupId)).targets;
   return targets.length ? targets[0].pageId : "";
 }
 
@@ -761,7 +782,7 @@ function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupP
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
 2. TUYỆT ĐỐI KHÔNG bịa số tầng, hướng, diện tích, giá, thời hạn thuê, tiền cọc, phí dịch vụ nếu tin gốc không nêu.
-3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
+3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, 1N / 2N / 3N là 1PN / 2PN / 3PN, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
 4. Tên tòa, mã căn ở tiêu đề và thân bài phải đúng như tin gốc (vd "i2", "toà D"): KHÔNG tự thêm hay suy ra mã tòa, mã căn; không thêm bất kỳ chi tiết nào tin gốc không có. "mpdv" là miễn phí dịch vụ.
 5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (miễn phí dịch vụ, phí dịch vụ, phí gửi xe...): tòa ghi ở dòng 🏢, điều kiện phí ghi ở dòng 💰 hoặc 📄.
 
@@ -774,6 +795,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 
 NHIỆM VỤ:
 - Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy). Tin có các tòa này là tin cho thuê căn hộ Vinhomes Smart City hợp lệ, phải soạn bài, không ghi Lumi Hà Nội.
+- Giá ghi bằng triệu dưới 30 triệu (vd "12,5tr", "12tr5", "9 triệu") là giá thuê mỗi tháng: đây là tin cho thuê hợp lệ, phải soạn bài, kể cả khi tin rất ngắn (vd "A1: 1N, Full đồ, 12,5tr").
 ${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}${skipRules}
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 

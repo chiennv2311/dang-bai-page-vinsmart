@@ -5,15 +5,14 @@
 // Danh sách dự án: sheet CONFIG khoá PROJECT_ALIASES ghi đè được, dạng "Tên dự án=bí danh 1|bí danh 2; Tên khác=..."
 
 const PROJECT_ALIASES_DEFAULT =
-  "Vinhomes Smart City=vinhomes smart city|smart city|smartcity|vsc|imperia smart city|sola park|solapark|masteri west heights|lumiere evergreen|the canopy;" +
+  "Vinhomes Smart City=vinhomes smart city|smart city|smartcity|vsc|imperia smart city|sola park|solapark|masteri west heights|lumiere evergreen|the canopy|the sapphire|sapphire|the sakura|the miami;" +
   "Lumi Hà Nội=lumi;" +
   "Thăng Long Victory=thang long victory|tlv;" +
   "Thăng Long Capital=thang long capital;" +
   "Vinhomes Ocean Park=ocean park;" +
   "Vinhomes Green Bay=green bay;" +
   "Gamuda Central Park=gamuda;" +
-  "An Lạc Green Symphony=an lac green symphony;" +
-  "The Sapphire=the sapphire";
+  "An Lạc Green Symphony=an lac green symphony";
 
 /** Bỏ dấu, chữ thường, chỉ giữ chữ và số. "Lumi Hà Nội" -> "lumihanoi". */
 function slugHashtag_(s) {
