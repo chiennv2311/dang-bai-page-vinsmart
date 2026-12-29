@@ -283,6 +283,47 @@ function doPost(e) {
  * 2. HÀM CHÍNH: chạy ngay từ doPost và được trigger MỖI 1 PHÚT vớt lại (xem installTriggers)
  */
 function runAutomationPipeline(lockWaitMs) {
+  // Không để lỗi thoát ra ngoài: lỗi thoát ra thì Google gửi email "Summary of failures" (29/12/2026).
+  // Lỗi lẻ tẻ (máy chủ Google bận) thì lượt sau 1 phút tự chạy lại; chỉ báo email khi lỗi liên tiếp nhiều lượt.
+  try {
+    runAutomationPipelineCore_(lockWaitMs);
+    notePipelineResult_(null);
+  } catch (e) {
+    Logger.log("Lượt chạy lỗi, lượt sau chạy lại: " + (e && e.message || e));
+    notePipelineResult_(e);
+  }
+}
+
+const PIPELINE_FAIL_STREAK_KEY = "PIPELINE_FAIL_STREAK";
+const PIPELINE_FAIL_ALERT_AFTER = 10; // 10 lượt liên tiếp (khoảng 10 phút) mới báo
+
+/** Đếm số lượt lỗi liên tiếp; đủ PIPELINE_FAIL_ALERT_AFTER lượt thì gửi 1 email, sau đó mỗi 6 giờ nếu vẫn lỗi. */
+function notePipelineResult_(err) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const prev = Number(props.getProperty(PIPELINE_FAIL_STREAK_KEY) || 0);
+    if (!err) {
+      if (prev) props.setProperty(PIPELINE_FAIL_STREAK_KEY, "0");
+      return;
+    }
+    const streak = prev + 1;
+    props.setProperty(PIPELINE_FAIL_STREAK_KEY, String(streak));
+    const due = streak === PIPELINE_FAIL_ALERT_AFTER ||
+      (streak > PIPELINE_FAIL_ALERT_AFTER && (streak - PIPELINE_FAIL_ALERT_AFTER) % 360 === 0);
+    if (!due || !CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
+    MailApp.sendEmail({
+      to: CONFIG.NOTIFY_EMAIL,
+      subject: `[Bot BĐS] Lỗi liên tiếp ${streak} lượt chạy`,
+      body: `Bot đăng bài fanpage BĐS đã lỗi ${streak} lượt chạy liên tiếp (mỗi lượt 1 phút), bài mới đang chưa lên page.\n\n` +
+        `Lỗi gần nhất: ${err && err.message || err}\n\n` +
+        "Lỗi lẻ tẻ của Google (máy chủ bận) bot tự bỏ qua và chạy lại, không báo. Email này chỉ gửi khi lỗi kéo dài."
+    });
+  } catch (e2) {
+    Logger.log("Không ghi được trạng thái lượt chạy: " + e2.message);
+  }
+}
+
+function runAutomationPipelineCore_(lockWaitMs) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(typeof lockWaitMs === "number" ? lockWaitMs : 5000)) return;
   // Apps Script dừng ở 6 phút: quá 4,5 phút thì không nhận việc mới, lượt sau (1 phút) làm tiếp
@@ -317,15 +358,8 @@ function runAutomationPipeline(lockWaitMs) {
     } catch (srcStatErr) {
       Logger.log("Lỗi cập nhật số bài theo nguồn: " + srcStatErr.message);
     }
-  } catch (e) {
-    // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
-    if (isTransientGoogleError_(e)) {
-      Logger.log("Lỗi tạm của Google, để lượt sau chạy lại: " + e.message);
-      return;
-    }
-    throw e;
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (relErr) { Logger.log("Không nhả được khóa: " + relErr.message); }
   }
 }
 
@@ -338,7 +372,7 @@ function outOfTime_() {
 
 /** Lỗi tạm thời của Google (máy chủ bận, quá tải): chạy lại lượt sau là được. */
 function isTransientGoogleError_(e) {
-  return /server error occurred|service invoked too many times|temporarily unavailable|backend error|internal error|address unavailable|timed out|try again/i
+  return /server error occurred|service invoked too many times|temporarily unavailable|backend error|internal error|address unavailable|timed out|try again|failed while accessing document|service spreadsheets|service error|lock timeout/i
     .test(String(e && e.message || e));
 }
 
@@ -541,9 +575,10 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     let aiResult = compose(false);
     // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
     // Riêng tin của người CẦN MUA thì không ép. Vẫn bị loại thì báo email để người quyết định.
-    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
-    // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn.
-    if (suspicious && !isBuyerRequest_(text)) aiResult = compose(true);
+    // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn, không báo email.
+    const buyer = isBuyerRequest_(text);
+    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text) && !buyer;
+    if (suspicious) aiResult = compose(true);
     // Bài cụt (thiếu dòng liên hệ 📞): soạn lại 1 lần, vẫn cụt thì báo lỗi, không đăng (29/12/2026)
     const truncated = r => !r.startsWith("SKIP_NOT_BDS") && r.indexOf("📞") < 0;
     if (truncated(aiResult)) aiResult = compose(true);
@@ -553,7 +588,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
     }
     if (aiResult.startsWith("SKIP_NOT_BDS")) {
       sheet.getRange(rowNum, 8).setValue("IGNORED");
-      appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS" +
+      appendNote_(sheet, rowNum, buyer ? "Tin tìm mua / tìm thuê: không đăng" : "AI xác định không phải tin rao BĐS" +
         (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn" : ""));
       if (suspicious) notifySkippedListing_(rowNum, text);
     } else {
@@ -589,7 +624,7 @@ function looksLikeListing_(text) {
 
 /** Tin của người đi tìm mua / tìm thuê (vd "cần mua 2PN tài chính 3 tỷ", "khách em tìm thuê studio"), không phải tin rao. */
 function isBuyerRequest_(text) {
-  return /(cần|muốn|tìm|hỏi)\s+(mua|thuê)|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|khách\s+(em\s+|mình\s+|bên\s+em\s+)?(cần\s+|đang\s+)?tìm|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)/iu.test(String(text || ""));
+  return /(cần|muốn|tìm|hỏi)\s+(mua|thuê)|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|khách\s+(em\s+|mình\s+|bên\s+em\s+)?(cần\s+|đang\s+)?tìm|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)|(ace|ae|anh chị|bác|bác nào|ai)\s+(nào\s+)?(có|còn)\s+(căn|\d)/iu.test(String(text || ""));
 }
 
 /** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
@@ -1048,7 +1083,7 @@ function onEditTrigger(e) {
     }
     throw e;
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (relErr) { Logger.log("Không nhả được khóa: " + relErr.message); }
   }
 }
 
