@@ -940,6 +940,7 @@ function publishApprovedPostsToFacebook() {
     // Page nào đã đăng xong ở lượt trước (thẻ [PAGE_OK:<pageId>=<postId>]) thì lượt thử lại bỏ qua,
     // chỉ đăng page còn thiếu: không bao giờ đăng trùng lên page đã đăng được.
     PUBLISH_WARNINGS_ = [];
+    repairEmptyRowImage_(sheet, rowNum, fileIds, String(values[i][5] || "").trim()); // ảnh rỗng: tải lại từ link Zalo
     const doneMap = parsePageOk_(noteRaw);
     const posted = [];  // { label, postId }
     const failed = [];  // { label, message }
@@ -1027,7 +1028,30 @@ function getIdListConfig_(key) {
   return raw.split(",").map(x => x.trim()).filter((id, i, a) => /^\d+$/.test(id) && a.indexOf(id) === i);
 }
 
-let PUBLISH_WARNINGS_ = []; // cảnh báo của lượt đăng (vd bỏ ảnh hỏng), ghi vào cột Note
+let PUBLISH_WARNINGS_ = [];
+
+/**
+ * Ảnh của chính dòng này bị rỗng (0 byte) mà link Zalo ở cột F còn: tải lại, thay file trong danh sách
+ * và cột G. Link chết hoặc vẫn rỗng thì để nguyên, usableDriveFiles_ sẽ bỏ ảnh đó (30/12/2026).
+ */
+function repairEmptyRowImage_(sheet, rowNum, fileIds, imageUrl) {
+  // Chỉ dòng có đúng 1 ảnh: chắc chắn ảnh đó là ảnh của link cột F (dòng gộp nhiều ảnh thì không đoán)
+  if (!imageUrl || !/^https:\/\//.test(imageUrl) || fileIds.length !== 1) return;
+  fileIds.forEach((id, k) => {
+    try {
+      const file = DriveApp.getFileById(id);
+      if (file.getSize() > 0) return;
+      const res = UrlFetchApp.fetch(imageUrl, { muteHttpExceptions: true });
+      if (res.getResponseCode() !== 200 || res.getContent().length === 0) return;
+      const fresh = DriveApp.getFolderById(CONFIG.DRIVE_FOLDER_ID).createFile(res.getBlob().setName(file.getName()));
+      fileIds[k] = fresh.getId();
+      sheet.getRange(rowNum, 7).setValue(fileIds.join(","));
+      PUBLISH_WARNINGS_.push("đã tải lại ảnh rỗng từ Zalo");
+    } catch (e) {
+      Logger.log(`Không tải lại được ảnh ${id}: ${e.message}`);
+    }
+  });
+} // cảnh báo của lượt đăng (vd bỏ ảnh hỏng), ghi vào cột Note
 
 /** File Drive dùng được để đăng: còn đọc được và không rỗng (0 byte). File hỏng bị bỏ, ghi cảnh báo. */
 function usableDriveFiles_(fileIds) {
