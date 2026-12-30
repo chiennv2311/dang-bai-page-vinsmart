@@ -571,18 +571,21 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   try {
     const compose = force => rentalPageId
       ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup,
-          detectRentalProject_(text, groupId) || getRentalGroupProject_(groupId), force)
+          resolveRentalProject_(text, groupId), force)
       : callGeminiRewriteBDS(text, knowledgeBase, force);
-    let aiResult = compose(false);
+    // Tin có câu mời môi giới ("ai có khách nhắn em"): chắc chắn là tin rao, bắt soạn ngay từ lần đầu (30/12/2026)
+    const offer = isBrokerOffer_(text);
+    const forceMode = offer ? "offer" : true;
+    let aiResult = compose(offer ? "offer" : false);
     // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
     // Riêng tin của người CẦN MUA thì không ép. Vẫn bị loại thì báo email để người quyết định.
     // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn, không báo email.
-    const buyer = isBuyerRequest_(text);
-    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text) && !buyer;
-    if (suspicious) aiResult = compose(true);
+    const buyer = !offer && isBuyerRequest_(text);
+    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && (offer || looksLikeListing_(text)) && !buyer;
+    if (suspicious) aiResult = compose(forceMode);
     // Bài cụt (thiếu dòng liên hệ 📞): soạn lại 1 lần, vẫn cụt thì báo lỗi, không đăng (29/12/2026)
     const truncated = r => !r.startsWith("SKIP_NOT_BDS") && r.indexOf("📞") < 0;
-    if (truncated(aiResult)) aiResult = compose(true);
+    if (truncated(aiResult)) aiResult = compose(forceMode);
     if (truncated(aiResult)) throw new Error("bài AI soạn bị cụt (thiếu dòng liên hệ), không đăng");
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
@@ -628,6 +631,28 @@ function isBuyerRequest_(text) {
   return /(cần|muốn|tìm|hỏi)\s+(mua|thuê)|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|khách\s+(em\s+|mình\s+|bên\s+em\s+)?(cần\s+|đang\s+)?tìm|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)|(ace|ae|anh chị|bác|bác nào|ai)\s+(nào\s+)?(có|còn)\s+(căn|\d)/iu.test(String(text || ""));
 }
 
+/**
+ * Tin rao của môi giới có câu mời hợp tác: "Ai có khách nhắn em", "Ace có kh ib ekip", "ai có khách thì gọi cho em"...
+ * Đây là người ĐANG CÓ căn, không phải người đi tìm ("em có khách tìm 2N, ai có căn ib em" không khớp).
+ * Phải nêu loại căn hoặc giá; bảng nhiều căn (hơn 4 mức giá hoặc quá dài) thì không tính.
+ */
+function isBrokerOffer_(text) {
+  const t = String(text || "").toLowerCase();
+  const contact = "(?:nhắn|gọi|alo|a\\s*lô|ib|inbox|lh|liên\\s*hệ|báo|ới|zalo|call|kết\\s*hợp|cho\\s+(?:em|e|mình))(?!\\p{L})";
+  const who = "(?:ai|ace|ae|ac|sales?|bác|bạn|anh\\s*em|anh\\s*chị(?:\\s*em)?|mọi\\s*người|cả\\s*nhà)(?:\\s+nào)?";
+  const guest = "(?:khách(?:\\s*hàng)?|kh|k\\/h)(?!\\p{L})";
+  const invite = new RegExp(
+    `(?:^|[^\\p{L}])${who}\\s+(?:đang\\s+|sẵn\\s+)?có\\s+(?:sẵn\\s+)?${guest}[^\\n\\d]{0,60}?(?:^|[^\\p{L}])${contact}` +
+    `|(?:^|[\\n.,;:!])\\s*có\\s+${guest}\\s+(?:thì\\s+)?${contact}`, "iu");
+  // Cụm từ khác muốn tính là câu mời: thêm ở CONFIG, khoá BROKER_OFFER_KEYWORDS (cách nhau dấu phẩy), không sửa code
+  const extra = String(getSheetConfig_("BROKER_OFFER_KEYWORDS", "") || "").toLowerCase()
+    .split(",").map(k => k.trim()).filter(Boolean);
+  if (!(invite.test(t) || extra.some(k => t.indexOf(k) >= 0)) || t.length > 700) return false;
+  const prices = t.match(/\d+([.,]\d+)?\s*(tỷ|tỉ|ty|triệu|trieu|tr)(?!\p{L})/giu) || [];
+  const unit = /(^|[^\p{L}\d])(\d\s*(pn|n|ngủ|phòng ngủ)|stu|studio)(?!\p{L})/iu.test(t);
+  return prices.length <= 4 && (prices.length > 0 || unit);
+}
+
 /** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
 function notifySkippedListing_(rowNum, text) {
   if (!CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
@@ -652,12 +677,16 @@ function parseDriveIds_(raw) {
   return String(raw || "").split(",").map(x => x.trim()).filter(id => id && !id.startsWith("ERR"));
 }
 
+// Không nhắc tới SKIP_NOT_BDS ở đây: đã chắc là tin rao thì không để AI có lựa chọn loại tin.
+const BROKER_OFFER_RULE_ = `- Tin này do người ĐANG CÓ căn cần bán hoặc cho thuê gửi: bắt buộc soạn bài hoàn chỉnh, kể cả khi mã tòa lạ (giữ nguyên như tin gốc).
+- Câu "ai có khách nhắn em", "ace có khách ib em"... là lời mời môi giới khác hợp tác, KHÔNG phải tìm mua hay tìm thuê. Bỏ câu đó, lời chào và SĐT trong tin gốc; bài viết hướng tới khách, chỉ dùng dòng liên hệ mẫu bên dưới.`;
+
 /**
  * Gọi Vertex AI biên tập tin rao BĐS dựa trên dữ liệu chuẩn từ tab "Kiến thức"
  */
 function callGeminiRewriteBDS(rawText, knowledgeBase, forceListing) {
   const otherHashtags = getSheetConfig_("SALE_OTHER_HASHTAGS", CONFIG.SALE_OTHER_HASHTAGS);
-  const skipRules = forceListing
+  const skipRules = forceListing === "offer" ? BROKER_OFFER_RULE_ : forceListing
     ? "- ĐÃ XÁC NHẬN tin này rao một căn cụ thể: bắt buộc soạn bài, KHÔNG trả SKIP_NOT_BDS."
     : `- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin rao bán, chuyển nhượng hoặc cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS`;
@@ -815,9 +844,9 @@ function getRentalGroupProject_(groupId) {
  */
 function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupProject, forceListing) {
   const projectRule = groupProject
-    ? `- Nhóm này là căn hộ dự án ${groupProject}: nếu tin gốc không ghi tên dự án khác thì dự án là ${groupProject}, tên tòa/phân khu đúng như tin gốc. KHÔNG ghi Lumi Hà Nội nếu tin gốc không nhắc tới Lumi. Tên tòa viết tắt không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] thì giữ nguyên, không tự suy ra phân khu.\n`
+    ? `- Tin này là căn hộ dự án ${groupProject}: nếu tin gốc không ghi tên dự án khác thì dự án là ${groupProject}, tên tòa/phân khu đúng như tin gốc. KHÔNG ghi Lumi Hà Nội nếu tin gốc không nhắc tới Lumi. Tên tòa viết tắt không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] thì giữ nguyên, không tự suy ra phân khu.\n`
     : "- Nhóm này là căn hộ dự án Lumi Hà Nội: nếu tin gốc không ghi tên dự án khác thì dự án là Lumi Hà Nội, tòa đúng như tin gốc (vd S1, S6). KHÔNG gán tòa S1, S2... sang Vinhomes Smart City hay The Sapphire, và KHÔNG lấy vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] vì cơ sở đó là của Vinhomes Smart City.\n";
-  const skipRules = forceListing
+  const skipRules = forceListing === "offer" ? BROKER_OFFER_RULE_ : forceListing
     ? "- ĐÃ XÁC NHẬN tin này rao một căn cụ thể: bắt buộc soạn bài, KHÔNG trả SKIP_NOT_BDS."
     : `- Nếu [TIN NHẮN GỐC TỪ ZALO] KHÔNG phải tin cho thuê căn hộ/BĐS, trả về duy nhất cụm từ: SKIP_NOT_BDS
 - Nếu tin chỉ là thông báo/cập nhật quỹ căn, bảng hàng, bảng giá hoặc danh sách nhiều căn (thường kèm ảnh chụp bảng) mà không nêu một căn cụ thể (tòa, mã căn, diện tích, giá), trả về duy nhất cụm từ: SKIP_NOT_BDS`;
@@ -842,7 +871,7 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 NHIỆM VỤ:
 - Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy). Tin có các tòa này là tin cho thuê căn hộ Vinhomes Smart City hợp lệ, phải soạn bài, không ghi Lumi Hà Nội.
 - Giá ghi bằng triệu dưới 30 triệu (vd "12,5tr", "12tr5", "9 triệu") là giá thuê mỗi tháng: đây là tin cho thuê hợp lệ, phải soạn bài, kể cả khi tin rất ngắn (vd "A1: 1N, Full đồ, 12,5tr").
-${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}${skipRules}
+${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\")." + (forceListing === "offer" ? "" : " Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).") + "\n" : ""}${fromRentalGroup || groupProject ? projectRule : ""}${skipRules}
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]

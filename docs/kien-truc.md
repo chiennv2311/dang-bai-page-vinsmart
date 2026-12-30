@@ -86,6 +86,7 @@ Tin thông báo quỹ căn, bảng hàng (chữ ngắn kèm ảnh chụp bảng)
 - Lớp 2, mềm: prompt soạn bài dặn AI trả `SKIP_NOT_BDS` với bảng hàng không nêu một căn cụ thể.
 - Thêm từ khoá mới = sửa CONFIG, không sửa code.
 - AI loại một tin có đủ giá và loại căn (`looksLikeListing_()`): bắt AI soạn lại, cả tin bán và tin thuê. Tin của người cần mua (`isBuyerRequest_()`) thì không ép. Vẫn bị loại thì gửi email "Cần xem".
+- Tin có câu mời môi giới ("ai có khách nhắn em", "ace có khách thì gọi em"...) kèm loại căn hoặc giá là tin rao bán / cho thuê (`isBrokerOffer_()`): bắt AI soạn ngay từ lần đầu, bỏ câu mời và SĐT gốc, thay hotline. Không áp dụng cho bảng nhiều căn (hơn 4 mức giá) và tin đi tìm ("em có khách tìm 2N, ai có căn ib em"). Thêm cụm từ khác: khoá CONFIG `BROKER_OFFER_KEYWORDS`.
 - Tin bán căn **ngoài Smart City** (vd Thăng Long Victory) vẫn đăng lên các page BAN: chỉ dùng thông tin trong tin gốc, không lấy tab Kiến thức, hashtag ở khoá CONFIG `SALE_OTHER_HASHTAGS`. Tin không kèm ảnh thì đăng chữ, không ghép ảnh mẫu Smart City.
 - Mọi tin không kèm ảnh (bán hay thuê) đều đăng bài chỉ có chữ, không lấy ảnh từ kho ảnh mẫu (từ 27/12/2026).
 - Dòng giá (💰) luôn nằm ngay dưới tiêu đề, trước phần vị trí: prompt đặt sẵn và code `movePriceUnderTitle_()` chỉnh lại sau khi AI soạn (từ 27/12/2026).

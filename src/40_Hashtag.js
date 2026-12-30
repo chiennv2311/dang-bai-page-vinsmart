@@ -56,7 +56,7 @@ function detectListingProject_(draft, rawText, isRental, groupId) {
   const named = findProjectName_(rawText);
   if (named) return named;
   if (isRental) {
-    return detectRentalProject_(rawText, groupId) || getRentalGroupProject_(groupId) ||
+    return resolveRentalProject_(rawText, groupId) ||
       findProjectName_(stripHashtags_(draft)) || "Lumi Hà Nội";
   }
   const inDraft = findProjectName_(stripHashtags_(draft));

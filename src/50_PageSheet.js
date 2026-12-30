@@ -165,6 +165,15 @@ function detectRentalProject_(text, groupId) {
   return "";
 }
 
+/**
+ * Dự án dùng khi SOẠN tin thuê, cùng quy ước với lúc chọn page (getRentalTargets_): theo nội dung tin, rồi dự án mặc định
+ * của nhóm; nhóm chưa gắn page cho thuê nào thì là Vinhomes Smart City. "" = nhóm Lumi (quy ước cũ).
+ */
+function resolveRentalProject_(text, groupId) {
+  return detectRentalProject_(text, groupId) || getRentalGroupProject_(groupId) ||
+    (getPageTargets_("THUE", groupId).targets.length ? "" : "Vinhomes Smart City");
+}
+
 /** Nhóm chỉ đăng lên page cho thuê Lumi (không nằm trong danh sách nhóm của page cho thuê nào khác). */
 function isLumiOnlyGroup_(groupId) {
   const g = String(groupId || "").trim();
