@@ -221,8 +221,15 @@ function doPost(e) {
     // Tải ảnh về Google Drive ngay lập tức để tránh chết link Zalo
     if (data.imageUrl) {
       try {
-        const response = UrlFetchApp.fetch(data.imageUrl, { muteHttpExceptions: true });
-        if (response.getResponseCode() === 200) {
+        let response = UrlFetchApp.fetch(data.imageUrl, { muteHttpExceptions: true });
+        // Zalo đôi khi trả ảnh rỗng (0 byte): tải lại 1 lần, vẫn rỗng thì không lưu file hỏng (30/12/2026)
+        if (response.getResponseCode() === 200 && response.getContent().length === 0) {
+          Utilities.sleep(1500);
+          response = UrlFetchApp.fetch(data.imageUrl, { muteHttpExceptions: true });
+        }
+        if (response.getResponseCode() === 200 && response.getContent().length === 0) {
+          note = "Ảnh Zalo tải về bị rỗng (0 byte), bỏ ảnh này";
+        } else if (response.getResponseCode() === 200) {
           const contentType = response.getHeaders()["Content-Type"] || "image/jpeg";
           const ext = contentType.includes("png") ? "png" : "jpg";
           const fileName = `zalo_${Utilities.formatDate(new Date(), "GMT+7", "yyyyMMdd_HHmmss")}_${Math.floor(Math.random() * 1000)}.${ext}`;
@@ -932,6 +939,7 @@ function publishApprovedPostsToFacebook() {
 
     // Page nào đã đăng xong ở lượt trước (thẻ [PAGE_OK:<pageId>=<postId>]) thì lượt thử lại bỏ qua,
     // chỉ đăng page còn thiếu: không bao giờ đăng trùng lên page đã đăng được.
+    PUBLISH_WARNINGS_ = [];
     const doneMap = parsePageOk_(noteRaw);
     const posted = [];  // { label, postId }
     const failed = [];  // { label, message }
@@ -971,7 +979,8 @@ function publishApprovedPostsToFacebook() {
       const retryNote = prevRetries > 0 ? ` (được ở lần thử thứ ${prevRetries + 1})` : "";
       const pagesNote = posted.length > 1 ? ` lên ${posted.length} page` : "";
       const postNote = `Đăng thành công${pagesNote} lúc ${timeStr}${retryNote} (trễ ${latencySec} giây từ tin đầu)` +
-        (route.noToken.length ? ` | Bỏ qua page chưa có token: ${route.noToken.join(", ")}` : "");
+        (route.noToken.length ? ` | Bỏ qua page chưa có token: ${route.noToken.join(", ")}` : "") +
+        (PUBLISH_WARNINGS_.length ? ` | ${PUBLISH_WARNINGS_.filter((w, k, a) => a.indexOf(w) === k).join(", ")}` : "");
       const baseNote = prevRetries > 0 ? rentalTag : stripPageOk_(noteRaw);
       sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
@@ -1018,11 +1027,27 @@ function getIdListConfig_(key) {
   return raw.split(",").map(x => x.trim()).filter((id, i, a) => /^\d+$/.test(id) && a.indexOf(id) === i);
 }
 
+let PUBLISH_WARNINGS_ = []; // cảnh báo của lượt đăng (vd bỏ ảnh hỏng), ghi vào cột Note
+
+/** File Drive dùng được để đăng: còn đọc được và không rỗng (0 byte). File hỏng bị bỏ, ghi cảnh báo. */
+function usableDriveFiles_(fileIds) {
+  return fileIds.filter(id => {
+    try {
+      if (DriveApp.getFileById(id).getSize() > 0) return true;
+      PUBLISH_WARNINGS_.push(`bỏ ảnh rỗng ${id}`);
+    } catch (e) {
+      PUBLISH_WARNINGS_.push(`bỏ file không đọc được ${id}`);
+    }
+    return false;
+  });
+}
+
 /**
  * Đăng 1 bài (text / video / ảnh) lên 1 page. Lỗi thì ném ngoại lệ, người gọi quyết định thử lại.
  */
 function publishToPage_(target, draftText, fileIds) {
   const pageAccessToken = getPageToken_(target.tokenProp);
+  fileIds = usableDriveFiles_(fileIds); // bỏ file rỗng/không đọc được; hết file thì đăng chữ
   if (fileIds.length === 0) {
     return postTextToPage(target.pageId, draftText, pageAccessToken);
   }
@@ -1211,6 +1236,13 @@ function postPhotosToPage(pageId, message, driveFileIds, pageAccessToken) {
 
   // Không ảnh nào lên được thì báo lỗi (để cơ chế thử lại/email xử lý), không đăng bài trống
   if (attachedMedia.length === 0) {
+    // Ảnh hỏng thật (Facebook báo file rỗng, sai định dạng): đăng chữ thay vì bỏ cả bài (30/12/2026).
+    // Lỗi khác (quyền, máy chủ bận) thì vẫn báo lỗi để lượt sau thử lại đủ ảnh.
+    const badFile = /#324|requires upload file|invalid parameter|không đọc|unsupported|image.*(format|type)/i;
+    if (skipped.length && skipped.every(x => badFile.test(x))) {
+      PUBLISH_WARNINGS_.push("ảnh hỏng, đăng bài chữ");
+      return postTextToPage(pageId, message, pageAccessToken);
+    }
     throw new Error(`Lỗi upload ảnh, không ảnh nào lên được. ${skipped.join(" | ")}`);
   }
 
