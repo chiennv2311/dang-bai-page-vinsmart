@@ -148,3 +148,59 @@ function applyUserTokenToSheet_(sh, userToken) {
     status.setValue(`OK: ${page.name} | ${tokenExpiry_(page.access_token, userToken).label}`);
   });
 }
+
+// ================= DỰ ÁN CỦA TIN CHO THUÊ (27/12/2026, theo lời anh Chiến) =================
+// Tòa thuộc Vinhomes Smart City: G1, G2, G3 (Sola Park); GS; SA; TK/Tonkin; Mas/Masteri; I1-I5; S1-S4;
+// A1-A3 (Lumiere Evergreen); TC (Canopy). Nhóm chỉ đăng page Lumi thì S1-S4 vẫn hiểu là tòa Lumi.
+const VSC_TOWER_RE_ = /(^|[^\p{L}\d])(g[1-3]|gs\d*|sa\d*|tk\d*|tonkin|mas(teri)?|i[1-5]|a[1-3]|tc\d*|canopy|sola\s*park|sakura|sapphire|lumi[eè]re|smart\s*city|vinsmart|vhsmc)(?![\p{L}\d])/iu;
+const S_TOWER_RE_ = /(^|[^\p{L}\d])s[1-4]([.\-]?0\d)?(?![\p{L}\d])/iu; // S4, S403, S4.03
+const LUMI_RE_ = /(^|[^\p{L}\d])lumi(?![\p{L}\d])/iu; // "Lumi" nhưng không phải "Lumiere"
+
+/** "Vinhomes Smart City" | "Lumi Hà Nội" | "" (không rõ) theo nội dung tin cho thuê. */
+function detectRentalProject_(text, groupId) {
+  const t = String(text || "");
+  if (LUMI_RE_.test(t)) return "Lumi Hà Nội";
+  if (VSC_TOWER_RE_.test(t)) return "Vinhomes Smart City";
+  if (S_TOWER_RE_.test(t) && !isLumiOnlyGroup_(groupId)) return "Vinhomes Smart City";
+  return "";
+}
+
+/** Nhóm chỉ đăng lên page cho thuê Lumi (không nằm trong danh sách nhóm của page cho thuê nào khác). */
+function isLumiOnlyGroup_(groupId) {
+  const g = String(groupId || "").trim();
+  const pages = getPageRows_().filter(p => p.on && p.type === "THUE" && p.groups.indexOf(g) >= 0);
+  return pages.length > 0 && pages.every(p => p.id === CONFIG.LUMI_PAGE_ID);
+}
+
+/**
+ * Page đích cho tin cho thuê theo dự án của tin: căn Vinhomes Smart City không lên page Lumi
+ * (nhóm không gắn page cho thuê Smart City nào thì vẫn đưa lên page cho thuê Smart City), căn Lumi chỉ lên page Lumi
+ * (nhóm không gắn page Lumi thì vẫn lên page Lumi). Lumi = có chữ "Lumi" (không phải Lumiere); S1–S4 đứng riêng là Smart City.
+ */
+function getRentalTargets_(groupId, project) {
+  const route = getPageTargets_("THUE", groupId);
+  // Nhóm chưa gắn page cho thuê nào và tin không rõ dự án: mặc định Smart City (dự án chính của bot)
+  if (!project && !route.targets.length) project = "Vinhomes Smart City";
+  if (project === "Vinhomes Smart City") {
+    let targets = route.targets.filter(t => t.pageId !== CONFIG.LUMI_PAGE_ID);
+    if (!targets.length) {
+      const all = getPageTargets_("THUE", "");
+      targets = getPageRows_().filter(p => p.on && p.type === "THUE" && p.id !== CONFIG.LUMI_PAGE_ID)
+        .map(p => ({ pageId: p.id, tokenProp: pageTokenProp_(p.id), label: p.name || "Page " + p.id }))
+        .filter(t => getPageTokenOrEmpty_(t.tokenProp));
+      if (!targets.length) return all;
+    }
+    return { targets: targets, noToken: route.noToken };
+  }
+  if (project === "Lumi Hà Nội") {
+    const lumi = route.targets.filter(t => t.pageId === CONFIG.LUMI_PAGE_ID);
+    if (lumi.length) return { targets: lumi, noToken: route.noToken };
+    // Nhóm chưa gắn vào page Lumi (vd nhóm Smart City có tin Lumi S5): vẫn lên page cho thuê Lumi nếu page đang bật
+    const lumiRow = getPageRows_().find(p => p.on && p.type === "THUE" && p.id === CONFIG.LUMI_PAGE_ID);
+    if (lumiRow) {
+      const t = { pageId: lumiRow.id, tokenProp: pageTokenProp_(lumiRow.id), label: lumiRow.name || "Page " + lumiRow.id };
+      if (getPageTokenOrEmpty_(t.tokenProp)) return { targets: [t], noToken: route.noToken };
+    }
+  }
+  return route;
+}

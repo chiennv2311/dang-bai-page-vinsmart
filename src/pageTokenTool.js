@@ -29,15 +29,20 @@ function fetchPagesFromUserToken_(userToken) {
   const appId = props.getProperty("FB_APP_ID");
   const appSecret = props.getProperty("FB_APP_SECRET");
   if (appId && appSecret) {
-    const ex = graphGet_("oauth/access_token", {
-      grant_type: "fb_exchange_token",
-      client_id: appId,
-      client_secret: appSecret,
-      fb_exchange_token: userToken
-    });
-    if (ex.access_token) {
-      userToken = ex.access_token;
-      Logger.log("Đã tự gia hạn user token bằng FB_APP_ID/FB_APP_SECRET.");
+    // Token tạo từ app khác (vd app FAPC) thì không gia hạn được bằng app này: bỏ qua, không làm hỏng việc lưu token
+    try {
+      const ex = graphGet_("oauth/access_token", {
+        grant_type: "fb_exchange_token",
+        client_id: appId,
+        client_secret: appSecret,
+        fb_exchange_token: userToken
+      });
+      if (ex.access_token) {
+        userToken = ex.access_token;
+        Logger.log("Đã tự gia hạn user token bằng FB_APP_ID/FB_APP_SECRET.");
+      }
+    } catch (e) {
+      Logger.log("Không tự gia hạn được user token (token có thể thuộc app khác FB_APP_ID): " + e.message);
     }
   }
 

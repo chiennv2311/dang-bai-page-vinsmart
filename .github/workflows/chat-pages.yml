@@ -1,0 +1,40 @@
+# Trang chat.maihome.net: mỗi lần thư mục chat/ đổi trên main thì đưa lên GitHub Pages.
+# Cần bật một lần: Settings > Pages > Source = GitHub Actions, Custom domain = chat.maihome.net.
+name: Đưa trang chat lên GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'chat/**'
+      - '.github/workflows/chat-pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: chat-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kiểm tra đã điền API_URL
+        run: |
+          if ! grep -q 'API_URL: "https://script.google.com/macros/s/' chat/config.js; then
+            echo "::warning::chat/config.js chưa có link /exec của Apps Script, trang sẽ báo chưa cấu hình."
+          fi
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: chat
+      - id: deploy
+        uses: actions/deploy-pages@v4

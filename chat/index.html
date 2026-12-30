@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mai Home Chat - Inbox fanpage BĐS</title>
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%231877F2'/%3E%3Cpath d='M16 30c0-9 7-15 16-15s16 6 16 15-7 15-16 15c-2 0-4 0-6-1l-8 4 2-7c-3-3-4-7-4-11z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="logo">M</span><b>Mai Home Chat</b><span class="sub">Inbox fanpage bất động sản</span></div>
+  <div class="who" id="who"></div>
+</header>
+
+<main class="app">
+  <nav class="col pages">
+    <div class="col-head">Fanpage</div>
+    <ul id="pageList" class="list"></ul>
+  </nav>
+
+  <section class="col threads">
+    <div class="col-head">
+      <span id="threadTitle">Khách nhắn tin</span>
+      <button class="icon" id="btnRefresh" title="Tải lại">&#x21bb;</button>
+    </div>
+    <div class="search"><input id="search" placeholder="Tìm tên khách hoặc nội dung" autocomplete="off"></div>
+    <ul id="threadList" class="list"></ul>
+  </section>
+
+  <section class="col chat">
+    <div class="chat-head">
+      <div><b id="chatName">Chọn một khách để xem tin nhắn</b><div id="chatSub" class="muted"></div></div>
+      <span id="chip24" class="chip hidden"></span>
+    </div>
+    <div id="messages" class="messages"></div>
+    <div class="composer">
+      <div class="tpl-bar">
+        <div id="tplList" class="tpl-list"></div>
+        <button class="link" id="btnTpl">Cài tin mẫu</button>
+      </div>
+      <div class="input-row">
+        <textarea id="input" rows="2" placeholder="Nhập tin nhắn, Enter để gửi, Shift+Enter xuống dòng" disabled></textarea>
+        <button class="primary" id="btnSend" disabled>Gửi</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+
+<div id="tplModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box">
+    <div class="modal-head"><b>Tin nhắn mẫu</b><span class="muted">Dùng chung cho mọi người. Gõ {ten} để tự điền tên khách.</span></div>
+    <div id="tplRows" class="tpl-rows"></div>
+    <div class="modal-foot">
+      <button class="link" id="tplAdd">+ Thêm mẫu</button>
+      <span class="spacer"></span>
+      <button id="tplCancel">Đóng</button>
+      <button class="primary" id="tplSave">Lưu</button>
+    </div>
+  </div>
+</div>
+
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

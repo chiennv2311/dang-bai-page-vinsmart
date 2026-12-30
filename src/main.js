@@ -4,7 +4,7 @@ const CONFIG = {
   KNOWLEDGE_SHEET_NAME: "Kiến thức",
   DRIVE_FOLDER_ID: "1QwGH7uTqMG2_epuJvqw42fmRUmlsFd1_", // Thư mục lưu ảnh tải về từ Zalo
   
-  // Thư mục chứa kho ảnh mẫu Vinhomes Smart City (chỉ dùng cho tin BĐS)
+  // Thư mục kho ảnh mẫu Vinhomes Smart City: từ 27/12/2026 KHÔNG còn dùng để đăng (tin không ảnh thì đăng chữ)
   FALLBACK_IMAGE_FOLDER_ID: "1S510iW-MtVcjWAwPuWubvdHE8Bjj-byp",
   FALLBACK_IMAGE_COUNT: 3,
   
@@ -191,6 +191,8 @@ function doPost(e) {
       return createJsonResponse({ status: "error", message: "Empty payload" });
     }
     data = JSON.parse(e.postData.contents);
+    // Trang chat.maihome.net (xem 70_ChatApi.js): có xác thực riêng bằng Facebook Login, không qua cổng Zalo
+    if (data && data.chat === 1) return handleChatRequest_(data);
     if (data.secret !== getScriptProp_("SECRET_TOKEN")) {
       return createJsonResponse({ status: "unauthorized" });
     }
@@ -281,8 +283,51 @@ function doPost(e) {
  * 2. HÀM CHÍNH: chạy ngay từ doPost và được trigger MỖI 1 PHÚT vớt lại (xem installTriggers)
  */
 function runAutomationPipeline(lockWaitMs) {
+  // Không để lỗi thoát ra ngoài: lỗi thoát ra thì Google gửi email "Summary of failures" (29/12/2026).
+  // Lỗi lẻ tẻ (máy chủ Google bận) thì lượt sau 1 phút tự chạy lại; chỉ báo email khi lỗi liên tiếp nhiều lượt.
+  try {
+    runAutomationPipelineCore_(lockWaitMs);
+    notePipelineResult_(null);
+  } catch (e) {
+    Logger.log("Lượt chạy lỗi, lượt sau chạy lại: " + (e && e.message || e));
+    notePipelineResult_(e);
+  }
+}
+
+const PIPELINE_FAIL_STREAK_KEY = "PIPELINE_FAIL_STREAK";
+const PIPELINE_FAIL_ALERT_AFTER = 10; // 10 lượt liên tiếp (khoảng 10 phút) mới báo
+
+/** Đếm số lượt lỗi liên tiếp; đủ PIPELINE_FAIL_ALERT_AFTER lượt thì gửi 1 email, sau đó mỗi 6 giờ nếu vẫn lỗi. */
+function notePipelineResult_(err) {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const prev = Number(props.getProperty(PIPELINE_FAIL_STREAK_KEY) || 0);
+    if (!err) {
+      if (prev) props.setProperty(PIPELINE_FAIL_STREAK_KEY, "0");
+      return;
+    }
+    const streak = prev + 1;
+    props.setProperty(PIPELINE_FAIL_STREAK_KEY, String(streak));
+    const due = streak === PIPELINE_FAIL_ALERT_AFTER ||
+      (streak > PIPELINE_FAIL_ALERT_AFTER && (streak - PIPELINE_FAIL_ALERT_AFTER) % 360 === 0);
+    if (!due || !CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
+    MailApp.sendEmail({
+      to: CONFIG.NOTIFY_EMAIL,
+      subject: `[Bot BĐS] Lỗi liên tiếp ${streak} lượt chạy`,
+      body: `Bot đăng bài fanpage BĐS đã lỗi ${streak} lượt chạy liên tiếp (mỗi lượt 1 phút), bài mới đang chưa lên page.\n\n` +
+        `Lỗi gần nhất: ${err && err.message || err}\n\n` +
+        "Lỗi lẻ tẻ của Google (máy chủ bận) bot tự bỏ qua và chạy lại, không báo. Email này chỉ gửi khi lỗi kéo dài."
+    });
+  } catch (e2) {
+    Logger.log("Không ghi được trạng thái lượt chạy: " + e2.message);
+  }
+}
+
+function runAutomationPipelineCore_(lockWaitMs) {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(typeof lockWaitMs === "number" ? lockWaitMs : 5000)) return;
+  // Apps Script dừng ở 6 phút: quá 4,5 phút thì không nhận việc mới, lượt sau (1 phút) làm tiếp
+  PIPELINE_DEADLINE_ = Date.now() + 270000;
 
   try {
     try {
@@ -292,10 +337,44 @@ function runAutomationPipeline(lockWaitMs) {
     }
     processNewMessagesWithAI();
     processWaitingListings_();
+    try {
+      ensurePublishReport_(); // sheet NHAT_KY_DANG + BAO_CAO (tạo lần đầu, kèm số liệu cũ từ Queue)
+    } catch (reportErr) {
+      Logger.log("Lỗi tạo sheet báo cáo: " + reportErr.message); // không chặn việc đăng bài
+    }
     publishApprovedPostsToFacebook();
+    try {
+      processPostEdits_(); // Status SUA_BAI: sửa nội dung bài đã đăng theo cột I
+      processPostDeletes_(); // Status GO_BAI: gỡ bài đã đăng ở cột K khỏi page
+    } catch (editErr) {
+      Logger.log("Lỗi sửa bài đã đăng: " + editErr.message);
+    }
+    try {
+      maybeSendDailyReport_(); // email báo cáo đăng bài hằng ngày (giờ và người nhận ở sheet BAO_CAO)
+    } catch (dailyErr) {
+      Logger.log("Lỗi gửi email báo cáo ngày: " + dailyErr.message);
+    }
+    try {
+      maybeRefreshSourceStats_(); // sheet NGUON cột G:I: số tin đăng theo nguồn (10 phút/lần)
+    } catch (srcStatErr) {
+      Logger.log("Lỗi cập nhật số bài theo nguồn: " + srcStatErr.message);
+    }
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (relErr) { Logger.log("Không nhả được khóa: " + relErr.message); }
   }
+}
+
+let PIPELINE_DEADLINE_ = 0;
+
+/** Đã gần hết 6 phút cho phép của 1 lượt chạy: dừng nhận việc mới, để lượt sau làm tiếp. */
+function outOfTime_() {
+  return PIPELINE_DEADLINE_ > 0 && Date.now() > PIPELINE_DEADLINE_;
+}
+
+/** Lỗi tạm thời của Google (máy chủ bận, quá tải): chạy lại lượt sau là được. */
+function isTransientGoogleError_(e) {
+  return /server error occurred|service invoked too many times|temporarily unavailable|backend error|internal error|address unavailable|timed out|try again|failed while accessing document|service spreadsheets|service error|lock timeout/i
+    .test(String(e && e.message || e));
 }
 
 /**
@@ -333,6 +412,7 @@ function processNewMessagesWithAI() {
   let knowledgeBase = null;
 
   for (const key in clusters) {
+    if (outOfTime_()) break; // để lượt sau soạn tiếp
     const items = clusters[key];
     const lastMsgTime = Math.max(...items.map(it => it.timestamp));
     if (now - lastMsgTime < waitMs) {
@@ -365,7 +445,8 @@ function processNewMessagesWithAI() {
     }
 
     // ================= LUỒNG TIN RAO BĐS (VINHOMES) =================
-    if (combinedText.length < 25) {
+    // Tin ngắn vẫn đi tiếp nếu có đủ giá và loại căn (vd "2N Mas B NB — 10,5tr")
+    if (combinedText.length < 25 && !looksLikeListing_(combinedText)) {
       items.forEach(it => {
         sheet.getRange(it.rowIndex, 8).setValue("IGNORED");
         sheet.getRange(it.rowIndex, 12).setValue("Tin quá ngắn / không phải tin rao BĐS");
@@ -378,7 +459,7 @@ function processNewMessagesWithAI() {
     }
 
     // Nhiều tin rao (text dài) gửi liền nhau: mỗi tin là 1 bài riêng, chia ảnh theo thứ tự
-    const listings = items.filter(it => it.text.length >= 25);
+    const listings = items.filter(it => it.text.length >= 25 || looksLikeListing_(it.text));
     if (listings.length > 1) {
       splitMultiListingCluster_(sheet, items, listings);
       PropertiesService.getScriptProperties().setProperty(LAST_SPLIT_LISTING_KEY, String(Date.now()));
@@ -467,23 +548,11 @@ function processWaitingListings_() {
 }
 
 /**
- * Soạn bài AI cho 1 tin rao (lấy ảnh mẫu nếu không có ảnh) rồi để READY (tự đăng) hoặc DRAFTED.
+ * Soạn bài AI cho 1 tin rao (không ảnh thì đăng chữ) rồi để READY (tự đăng) hoặc DRAFTED.
  */
 function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
-  let ids = imageIds.slice();
-  let usedSampleImages = false;
-  if (ids.length === 0) {
-    try {
-      const fallbackIds = getRandomImagesFromFolder_(CONFIG.FALLBACK_IMAGE_FOLDER_ID, CONFIG.FALLBACK_IMAGE_COUNT);
-      if (fallbackIds.length > 0) {
-        ids = fallbackIds;
-        usedSampleImages = true;
-        appendNote_(sheet, rowNum, `Tự động lấy ${fallbackIds.length} ảnh từ kho mẫu (tin Zalo không kèm ảnh)`);
-      }
-    } catch (fbImgErr) {
-      appendNote_(sheet, rowNum, "Không lấy được ảnh mẫu: " + fbImgErr.message);
-    }
-  }
+  // Tin Zalo không kèm ảnh thì đăng bài chỉ có chữ (không lấy ảnh từ kho ảnh mẫu nữa)
+  const ids = imageIds.slice();
   if (ids.length > 0) {
     sheet.getRange(rowNum, 7).setValue(ids.join(","));
   }
@@ -493,7 +562,7 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
   const fromRentalGroup = isRentalGroup_(groupId);
   if (fromRentalGroup || isRentalListing_(text)) {
     try {
-      rentalPageId = getRentalPageId_(groupId);
+      rentalPageId = getRentalPageId_(groupId, text);
     } catch (rentErr) {
       appendNote_(sheet, rowNum, "Không đăng được page cho thuê, tạm soạn như tin thường: " + rentErr.message);
     }
@@ -501,27 +570,33 @@ function draftListingRow_(sheet, rowNum, text, imageIds, knowledgeBase) {
 
   try {
     const compose = force => rentalPageId
-      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup, getRentalGroupProject_(groupId), force)
+      ? callGeminiRewriteRental(text, knowledgeBase, fromRentalGroup,
+          detectRentalProject_(text, groupId) || getRentalGroupProject_(groupId), force)
       : callGeminiRewriteBDS(text, knowledgeBase, force);
     let aiResult = compose(false);
     // AI loại nhưng tin có đủ giá + loại căn: bắt soạn lại (cả bán và thuê, kể cả dự án ngoài Smart City).
     // Riêng tin của người CẦN MUA thì không ép. Vẫn bị loại thì báo email để người quyết định.
-    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text);
-    if (suspicious && (rentalPageId || !isBuyerRequest_(text))) aiResult = compose(true);
+    // Tin của người đi tìm mua / tìm thuê ("khách em tìm 2N, tài chính 9tr") thì không ép soạn, không báo email.
+    const buyer = isBuyerRequest_(text);
+    const suspicious = aiResult.startsWith("SKIP_NOT_BDS") && looksLikeListing_(text) && !buyer;
+    if (suspicious) aiResult = compose(true);
+    // Bài cụt (thiếu dòng liên hệ 📞): soạn lại 1 lần, vẫn cụt thì báo lỗi, không đăng (29/12/2026)
+    const truncated = r => !r.startsWith("SKIP_NOT_BDS") && r.indexOf("📞") < 0;
+    if (truncated(aiResult)) aiResult = compose(true);
+    if (truncated(aiResult)) throw new Error("bài AI soạn bị cụt (thiếu dòng liên hệ), không đăng");
     if (rentalPageId && !aiResult.startsWith("SKIP_NOT_BDS")) {
       appendNote_(sheet, rowNum, `${CONFIG.RENTAL_TAG} Tin cho thuê, đăng lên page cho thuê`);
     }
     if (aiResult.startsWith("SKIP_NOT_BDS")) {
       sheet.getRange(rowNum, 8).setValue("IGNORED");
-      appendNote_(sheet, rowNum, "AI xác định không phải tin rao BĐS" +
+      appendNote_(sheet, rowNum, buyer ? "Tin tìm mua / tìm thuê: không đăng" : "AI xác định không phải tin rao BĐS" +
         (suspicious ? " | CẦN XEM LẠI: tin có đủ giá và loại căn" : ""));
       if (suspicious) notifySkippedListing_(rowNum, text);
     } else {
-      // Kho ảnh mẫu chỉ có ảnh Smart City: căn dự án khác thì đăng chữ, không ghép ảnh sai dự án
-      if (usedSampleImages && !rentalPageId && !/#VinhomesSmartCity(?![\p{L}\d])/iu.test(aiResult)) {
-        sheet.getRange(rowNum, 7).setValue("");
-        appendNote_(sheet, rowNum, "Bỏ ảnh mẫu Smart City vì căn thuộc dự án khác, chỉ đăng chữ");
-      }
+      // Cuối bài luôn có hashtag loại căn + dự án (vd #2pnvinhomessmartcity); không xác định được thì bỏ qua
+      const project = detectListingProject_(aiResult, text, !!rentalPageId, groupId);
+      aiResult = movePriceUnderTitle_(aiResult); // giá ngay dưới tiêu đề
+      aiResult = appendUnitProjectHashtag_(aiResult, text, project);
       sheet.getRange(rowNum, 9).setValue(aiResult);
       if (CONFIG.AUTO_PUBLISH) {
         sheet.getRange(rowNum, 8).setValue("READY");
@@ -548,9 +623,9 @@ function looksLikeListing_(text) {
   return (prices.length > 0 || labeledPrice) && prices.length <= 4 && unit;
 }
 
-/** Tin của người đi tìm mua (vd "cần mua 2PN tài chính 3 tỷ"), không phải tin rao bán. */
+/** Tin của người đi tìm mua / tìm thuê (vd "cần mua 2PN tài chính 3 tỷ", "khách em tìm thuê studio"), không phải tin rao. */
 function isBuyerRequest_(text) {
-  return /(cần|muốn|tìm|hỏi)\s+mua|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)/iu.test(String(text || ""));
+  return /(cần|muốn|tìm|hỏi)\s+(mua|thuê)|(cần|đang)\s+tìm\s+(căn|nhà|chung cư|\d)|khách\s+(em\s+|mình\s+|bên\s+em\s+)?(cần\s+|đang\s+)?tìm|tài chính\s*:?\s*(tầm|khoảng|dưới|tối đa|\d)|(ace|ae|anh chị|bác|bác nào|ai)\s+(nào\s+)?(có|còn)\s+(căn|\d)/iu.test(String(text || ""));
 }
 
 /** Báo email khi AI loại một tin trông giống tin rao thật, để không mất tin trong im lặng. */
@@ -591,7 +666,9 @@ function callGeminiRewriteBDS(rawText, knowledgeBase, forceListing) {
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ được sử dụng thông số thực tế trong [TIN NHẮN GỐC TỪ ZALO] và kiến thức chuẩn trong [CƠ SỞ KIẾN THỨC DỰ ÁN] dưới đây để viết bài.
 2. TUYỆT ĐỐI KHÔNG tự ý bịa đặt, suy diễn hoặc gán ghép sai phân khu, sai chủ đầu tư, sai vị trí hoặc tiện ích không có trong [CƠ SỞ KIẾN THỨC DỰ ÁN] (Ví dụ: Sola Park là Imperia Smart City giai đoạn 2 của MIK Group gần cổng số 1 Đại lộ Thăng Long, tuyệt đối không nhầm sang phân khu khác).
-3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
+3. Nếu trong tin gốc không nhắc tới số tầng, hướng ban công hay diện tích cụ thể (m2), tuyệt đối không tự bịa con số. Nếu loại căn ghi là 2N2 thì hiểu là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, 1N / 2N / 3N là 1PN / 2PN / 3PN, Stu là Studio, NB là nguyên bản chủ đầu tư, tv là thu về.
+4. Mã tòa, mã căn, loại sổ (sổ hồng, sổ đỏ, HĐMB) ở tiêu đề và thân bài phải đúng như tin gốc. KHÔNG tự suy mã tòa từ tên phân khu (vd tin gốc ghi "Sakura" thì không được viết "SA1"); tin gốc chỉ ghi "Sổ" thì viết "sẵn sổ", không đổi thành sổ đỏ hay sổ hồng. Không thêm bất kỳ chi tiết nào tin gốc không có.
+5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (bao phí, phí dịch vụ, miễn phí dịch vụ, phí sang tên...).
 
 QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: Tuyệt đối không dùng dấu sao (*), hai dấu sao (**), dấu gạch dưới (_), dấu ngã (~) hay dấu gạch đầu dòng (-).
@@ -606,15 +683,17 @@ ${skipRules}
   + Tiêu đề và dòng 🏢 ghi tên dự án, tòa đúng như tin gốc (chỉ sửa lỗi chính tả hiển nhiên). Dòng 🏢 đổi nhãn thành "Dự án:", chỉ ghi vị trí nếu tin gốc có nêu.
   + KHÔNG lấy vị trí, phân khu, tiện ích từ [CƠ SỞ KIẾN THỨC DỰ ÁN], KHÔNG viết căn này thuộc Vinhomes Smart City.
   + Thay dòng hashtag cuối bài bằng: ${otherHashtags}
+- Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy).
+- Tin có chữ "Lumi" (không phải Lumiere, Lumière) kèm tòa S hoặc P (vd Lumi S1, Lumi S5, Lumi P1) là căn dự án Lumi Hà Nội, KHÔNG thuộc Vinhomes Smart City: soạn như căn dự án khác (ghi Dự án: Lumi Hà Nội). Tòa S1 đến S4 không kèm chữ Lumi là The Sapphire của Vinhomes Smart City.
 - Tin không ghi tên dự án thì coi là căn ở Vinhomes Smart City; mã tòa không có trong cơ sở kiến thức thì giữ nguyên như tin gốc, không tự suy ra phân khu.
 - Nếu ĐÚNG là tin rao BĐS, hãy đối chiếu mã tòa/phân khu trong tin gốc với [CƠ SỞ KIẾN THỨC DỰ ÁN] và trình bày theo đúng bố cục sau:
 
 🔥 [TIÊU ĐỀ IN HOA NGẮN GỌN NÊU BẬT MÃ TÒA, LOẠI CĂN VÀ ĐIỂM MẠNH GIÁ/TÌNH TRẠNG]
+💰 Giá bán / Giá thuê: [Ghi chính xác mức giá trong tin gốc]
 
 🏢 Phân khu & Vị trí: [Lấy đúng thông tin Phân khu, Vị trí và Định vị từ Cơ sở kiến thức tương ứng với tòa trong tin gốc, ngắn gọn]
 ⭐ Thiết kế căn hộ: [Nêu đúng mã căn, loại căn, diện tích nếu có và công năng phù hợp]
 🔰 Hiện trạng & Pháp lý: [Nêu đúng hiện trạng nội thất, tình trạng nhận nhà, pháp lý Sổ/HĐMB, hỗ trợ vay nếu có trong tin gốc]
-💰 Giá bán / Giá thuê: [Ghi chính xác mức giá trong tin gốc]
 
 📞 Liên hệ xem nhà thực tế & nhận bảng giá chi tiết: 0963.453.610 (em Mai)
 #VinhomesSmartCity #ChuyenNhuongVinhomesSmartCity #MaiBDS
@@ -629,7 +708,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-ban");
 
   let textResult = "";
   if (typeof response === "string") {
@@ -653,14 +732,31 @@ ${rawText}
 }
 
 /**
- * Tin cho thuê: có dấu hiệu cho thuê (cho thuê, giá thuê, .../tháng) và không có dấu hiệu bán.
+ * Tin cho thuê: có dấu hiệu cho thuê (cho thuê, giá thuê, .../tháng), hoặc giá ghi bằng triệu dưới
+ * RENTAL_MAX_PRICE_TRIEU (mặc định 30 triệu, vd "12,5tr", "12tr5", "9 triệu") vì căn bán luôn tính bằng tỷ.
+ * Có dấu hiệu bán (bán, tỷ, chuyển nhượng, sổ đỏ, HĐMB, thu về) thì không phải tin thuê.
  */
 function isRentalListing_(text) {
   const t = String(text || "").toLowerCase();
-  const rental = /cho\s*thu[eê]|giá\s*thu[eê]|cần\s*thu[eê]|thu[eê]\s*(dài|ngắn)\s*hạn|\d\s*(tr|triệu|trieu)\s*\/\s*(th|tháng)|\/\s*tháng/u.test(t);
-  if (!rental) return false;
   const sale = /(^|[^\p{L}])(bán|tỷ|tỉ|ty)([^\p{L}]|$)|chuyển\s*nhượng|sổ\s*đỏ|hđmb|thu\s*về/u.test(t);
-  return !sale;
+  if (sale) return false;
+  const rental = /cho\s*thu[eê]|giá\s*thu[eê]|cần\s*thu[eê]|thu[eê]\s*(dài|ngắn)\s*hạn|\d\s*(tr|triệu|trieu)\s*\/\s*(th|tháng)|\/\s*tháng/u.test(t);
+  if (rental) return true;
+  const maxTrieu = Number(getSheetConfig_("RENTAL_MAX_PRICE_TRIEU", 30)) || 30;
+  return listPricesTrieu_(t).some(v => v > 0 && v < maxTrieu);
+}
+
+/** Các mức giá ghi bằng triệu trong tin: "12,5tr" -> 12.5, "12tr5" -> 12.5, "9 triệu" -> 9. */
+function listPricesTrieu_(text) {
+  const out = [];
+  const re = /(\d+(?:[.,]\d+)?)\s*(?:tr|triệu|trieu)(\d)?(?![\p{L}])/giu;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    let v = parseFloat(m[1].replace(",", "."));
+    if (m[2]) v = Math.floor(v) + Number(m[2]) / 10;
+    if (!isNaN(v)) out.push(v);
+  }
+  return out;
 }
 
 /**
@@ -697,8 +793,10 @@ function isLegacyRentalGroup_(groupId) {
 /**
  * ID page cho thuê đầu tiên nhận được tin này (đã có token), không có thì "" (soạn như tin thường).
  */
-function getRentalPageId_(groupId) {
-  const targets = getPageTargets_("THUE", groupId).targets;
+function getRentalPageId_(groupId, text) {
+  // Cùng cách chọn page như lúc đăng: nhóm chưa gắn page cho thuê nào mà tin là căn Smart City
+  // thì vẫn lên page cho thuê Smart City (trước đây trả "" nên tin thuê bị soạn như tin bán).
+  const targets = getRentalTargets_(groupId, detectRentalProject_(text, groupId)).targets;
   return targets.length ? targets[0].pageId : "";
 }
 
@@ -730,7 +828,9 @@ function callGeminiRewriteRental(rawText, knowledgeBase, fromRentalGroup, groupP
 NGUYÊN TẮC CỐT LÕI (CHỐNG BỊA ĐẶT - BẮT BUỘC TUÂN THỦ 100%):
 1. Chỉ dùng thông tin có trong [TIN NHẮN GỐC TỪ ZALO]. Chỉ lấy thêm phân khu, vị trí từ [CƠ SỞ KIẾN THỨC DỰ ÁN] khi tên tòa/dự án trong tin gốc khớp đúng với dữ liệu ở đó; không khớp thì chỉ ghi tên dự án/tòa như tin gốc.
 2. TUYỆT ĐỐI KHÔNG bịa số tầng, hướng, diện tích, giá, thời hạn thuê, tiền cọc, phí dịch vụ nếu tin gốc không nêu.
-3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
+3. 2N2 là 2PN 2WC, 2N1 là 2PN 1WC, 1N+ là 1PN+1, 1N / 2N / 3N là 1PN / 2PN / 3PN, Stu là Studio, NB là nguyên bản chủ đầu tư, tr là triệu đồng. "3c1" là đóng tiền 3 tháng một lần, cọc 1 tháng; "2c1" là đóng 2 cọc 1; "3c2" là đóng 3 cọc 2 (số trước chữ c là số tháng đóng, số sau là số tháng cọc).
+4. Tên tòa, mã căn ở tiêu đề và thân bài phải đúng như tin gốc (vd "i2", "toà D"): KHÔNG tự thêm hay suy ra mã tòa, mã căn; không thêm bất kỳ chi tiết nào tin gốc không có. "mpdv" là miễn phí dịch vụ.
+5. Không bỏ sót tên tòa và mọi điều kiện phí có trong tin gốc (miễn phí dịch vụ, phí dịch vụ, phí gửi xe...): tòa ghi ở dòng 🏢, điều kiện phí ghi ở dòng 💰 hoặc 📄.
 
 QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - KHÔNG IN ĐẬM, KHÔNG DÙNG MARKDOWN: không dùng *, **, _, ~ hay gạch đầu dòng (-).
@@ -740,15 +840,17 @@ QUY TẮC ĐỊNH DẠNG BẮT BUỘC:
 - XÓA SẠCH tên và SĐT của môi giới gốc.
 
 NHIỆM VỤ:
+- Các tòa sau đều thuộc dự án Vinhomes Smart City: G1, G2, G3 (phân khu Sola Park, mới bàn giao); GS; SA; TK hoặc Tonkin; Mas hoặc Masteri; I1 đến I5; S1 đến S4; A1 đến A3 (phân khu Lumiere Evergreen); TC (The Canopy). Tin có các tòa này là tin cho thuê căn hộ Vinhomes Smart City hợp lệ, phải soạn bài, không ghi Lumi Hà Nội.
+- Giá ghi bằng triệu dưới 30 triệu (vd "12,5tr", "12tr5", "9 triệu") là giá thuê mỗi tháng: đây là tin cho thuê hợp lệ, phải soạn bài, kể cả khi tin rất ngắn (vd "A1: 1N, Full đồ, 12,5tr").
 ${fromRentalGroup ? "- Tin này đến từ nhóm Zalo chuyên tin CHO THUÊ: coi là tin cho thuê, số tiền dạng \"10,5tr\" là giá thuê mỗi tháng (kể cả khi ghi \"giảm\"). Chỉ trả SKIP_NOT_BDS khi tin không nói gì về một căn hộ (vd chào hỏi, ok, cảm ơn).\n" + projectRule : ""}${skipRules}
 - Nếu đúng là tin cho thuê, trình bày theo bố cục:
 
 🔥 CHO THUÊ [TIÊU ĐỀ IN HOA NGẮN: TÒA/DỰ ÁN, LOẠI CĂN, ĐIỂM MẠNH GIÁ HOẶC NỘI THẤT]
+💰 Giá thuê: [đúng mức giá trong tin gốc, kèm đơn vị theo tháng]
 
 🏢 Dự án & Vị trí: [tên dự án/tòa, vị trí nếu khớp cơ sở kiến thức]
 📐 Căn hộ: [loại căn, diện tích, view, ban công nếu có]
 🛋️ Nội thất: [đúng như tin gốc]
-💰 Giá thuê: [đúng mức giá trong tin gốc, kèm đơn vị theo tháng]
 📄 Điều kiện: [thời hạn, cọc, ngày vào ở nếu tin gốc có; không có thì bỏ dòng này]
 
 📞 Liên hệ xem nhà: ${hotline}
@@ -764,7 +866,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL);
+  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-thue");
   let textResult = "";
   if (typeof response === "string") {
     textResult = response;
@@ -796,6 +898,7 @@ function publishApprovedPostsToFacebook() {
   const values = range.getValues();
 
   for (let i = 0; i < values.length; i++) {
+    if (outOfTime_()) break; // để lượt sau đăng tiếp
     const rowNum = i + 2;
     const status = String(values[i][7] || "").trim();      // H: Status
     const draftText = String(values[i][8] || "").trim();   // I: AI_Draft
@@ -804,6 +907,7 @@ function publishApprovedPostsToFacebook() {
     const noteRaw = String(values[i][11] || "").trim();    // L: Note
 
     if (status.toUpperCase() === "POSTED" || status === "IGNORED" || status === "MERGED" || status === "WAITING") continue;
+    if (/^(SUA_BAI|GO_BAI|DA_GO|LOI_SUA_BAI|LOI_GO_BAI|HOLD)$/i.test(status)) continue; // bài đã đăng đang sửa/gỡ: không đăng lại
     if (!isApproved && status !== "READY") continue;
 
     const fileIds = driveIdsRaw
@@ -816,7 +920,9 @@ function publishApprovedPostsToFacebook() {
     if (noteRaw.includes("[TARGET:TTD_FANPAGE]")) continue; // tin cũ của page TTĐ: không đăng nữa
     const groupIdRaw = String(values[i][1] || "").trim();  // B: Group_ID
     const isRentalPage = noteRaw.includes(CONFIG.RENTAL_TAG) || isRentalGroup_(groupIdRaw);
-    const route = getPageTargets_(isRentalPage ? "THUE" : "BAN", groupIdRaw);
+    const route = isRentalPage
+      ? getRentalTargets_(groupIdRaw, detectRentalProject_(String(values[i][4] || ""), groupIdRaw))
+      : getPageTargets_("BAN", groupIdRaw);
     const targets = route.targets;
 
     // Số lần đã tự thử lại (thẻ [RETRY:n] trong Note)
@@ -846,8 +952,9 @@ function publishApprovedPostsToFacebook() {
         const postId = publishToPage_(t, draftText, fileIds);
         doneMap[t.pageId] = postId;
         posted.push({ label: t.label, postId: postId });
+        logPublishEvent_({ pageId: t.pageId, label: t.label, rowNum: rowNum, ok: true, detail: postId });
       } catch (pageErr) {
-        failed.push({ label: t.label, message: pageErr.message });
+        failed.push({ pageId: t.pageId, label: t.label, message: pageErr.message });
       }
     });
 
@@ -868,16 +975,7 @@ function publishApprovedPostsToFacebook() {
       const baseNote = prevRetries > 0 ? rentalTag : stripPageOk_(noteRaw);
       sheet.getRange(rowNum, 12).setValue(baseNote ? `${baseNote} | ${postNote}` : postNote);
 
-      sendPublishNotificationEmail_({
-        success: true,
-        pageLabel: posted.map(p => p.label).join(" + "),
-        posts: posted,
-        postId: posted[0].postId,
-        rowNum: rowNum,
-        imageCount: fileIds.length,
-        content: draftText || "(Bài đăng chỉ có hình ảnh)",
-        timeStr: timeStr
-      });
+      // Không gửi email khi đăng thành công (tốn hạn mức gửi mail chung của tài khoản). Xem sheet BAO_CAO.
     } else {
       const errText = failed.map(f => `${f.label}: ${f.message}`).join(" ; ");
       sheet.getRange(rowNum, 8).setValue("ERROR");
@@ -892,11 +990,11 @@ function publishApprovedPostsToFacebook() {
 
       // Hết lượt: bỏ tích Approve, báo email. Tích lại Approve thì chỉ đăng nốt page còn thiếu.
       sheet.getRange(rowNum, 10).setValue(false);
+      failed.forEach(f => logPublishEvent_({ pageId: f.pageId || "", label: f.label, rowNum: rowNum, ok: false, detail: f.message }));
       const errNote = `Lỗi đăng FB (đã thử ${prevRetries + 1} lần): ${errText} | Tích lại Approve để đăng lại`;
       sheet.getRange(rowNum, 12).setValue(keptTags ? `${keptTags} ${errNote}` : errNote);
 
       sendPublishNotificationEmail_({
-        success: false,
         pageLabel: failed.map(f => f.label).join(" + "),
         okLabels: posted.map(p => p.label).join(" + "),
         rowNum: rowNum,
@@ -979,46 +1077,36 @@ function onEditTrigger(e) {
 
   try {
     publishApprovedPostsToFacebook();
+  } catch (e) {
+    // Lỗi tạm của máy chủ Google: bỏ qua lượt này, lượt sau tự làm tiếp (không gửi email báo lỗi)
+    if (isTransientGoogleError_(e)) {
+      Logger.log("Lỗi tạm của Google, để lượt sau chạy lại: " + e.message);
+      return;
+    }
+    throw e;
   } finally {
-    lock.releaseLock();
+    try { lock.releaseLock(); } catch (relErr) { Logger.log("Không nhả được khóa: " + relErr.message); }
   }
 }
 
+
 /**
- * Gửi email thông báo kết quả đăng bài
+ * Gửi email báo lỗi đăng bài (chỉ gửi khi đã thử hết lượt mà vẫn lỗi). Đăng thành công không gửi email.
  */
 function sendPublishNotificationEmail_(info) {
   if (!CONFIG.ENABLE_EMAIL_NOTIFY || !CONFIG.NOTIFY_EMAIL) return;
 
   try {
     const sheetUrl = SpreadsheetApp.getActiveSpreadsheet().getUrl();
-    let subject = "";
-    let body = "";
-
-    if (info.success) {
-      const postUrl = info.posts && info.posts.length > 1
-        ? info.posts.map(p => `\n   - ${p.label}: https://www.facebook.com/${p.postId}`).join("")
-        : `https://www.facebook.com/${info.postId}`;
-      subject = `[Thành công] Đã đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
-      body = `Hệ thống tự động đã đăng bài thành công lên ${info.pageLabel}.\n\n` +
-             `• Thời gian: ${info.timeStr}\n` +
-             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
-             `• Số lượng ảnh đính kèm: ${info.imageCount} ảnh\n` +
-             `• Link bài viết Facebook: ${postUrl}\n` +
-             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
-             `---------------- NỘI DUNG BÀI ĐÃ ĐĂNG ----------------\n` +
-             `${info.content}`;
-    } else {
-      subject = `[Thất bại] Lỗi đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
-      body = `Quá trình tự động đăng bài lên ${info.pageLabel} gặp sự cố, vui lòng kiểm tra lại.\n\n` +
-             `• Thời gian: ${info.timeStr}\n` +
-             `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
-             `• Chi tiết lỗi: ${info.errorMessage}\n` +
-             (info.okLabels ? `• Đã đăng được (không đăng lại): ${info.okLabels}\n` : "") +
-             `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
-             `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
-             `${info.content}`;
-    }
+    const subject = `[Thất bại] Lỗi đăng bài lên ${info.pageLabel} (Dòng ${info.rowNum})`;
+    const body = `Quá trình tự động đăng bài lên ${info.pageLabel} gặp sự cố, vui lòng kiểm tra lại.\n\n` +
+           `• Thời gian: ${info.timeStr}\n` +
+           `• Dòng dữ liệu trên Sheet: Dòng ${info.rowNum}\n` +
+           `• Chi tiết lỗi: ${info.errorMessage}\n` +
+           (info.okLabels ? `• Đã đăng được (không đăng lại): ${info.okLabels}\n` : "") +
+           `• Link Google Sheet quản lý: ${sheetUrl}\n\n` +
+           `---------------- NỘI DUNG BÀI CHƯA ĐĂNG ĐƯỢC ----------------\n` +
+           `${info.content}`;
 
     MailApp.sendEmail({
       to: CONFIG.NOTIFY_EMAIL,
