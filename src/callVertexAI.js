@@ -10,7 +10,10 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
   const PROJECT_ID = PropertiesService.getScriptProperties().getProperty("VERTEX_PROJECT") || "gen-lang-client-0438581918";
   const LOCATION = "us-central1";
 
-  const url = `https://${LOCATION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${LOCATION}/publishers/google/models/${model}:generateContent`;
+  const urlFor = m => `https://${LOCATION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${LOCATION}/publishers/google/models/${m}:generateContent`;
+  let url = urlFor(model);
+  // Model dự phòng khi model chính bị gỡ hoặc không có ở vùng này (HTTP 404). Lỗi 404 không tính tiền.
+  const fallbackModel = (typeof CONFIG !== "undefined" && CONFIG.VERTEX_FALLBACK_MODEL) || "";
 
   const body = {
     // Nhãn tách chi phí theo nhiệm vụ trong báo cáo billing (27/12/2026)
@@ -39,6 +42,12 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
     if (attempt > 1) Utilities.sleep(3000);
     try {
       let response = UrlFetchApp.fetch(url, options);
+      if (response.getResponseCode() === 404 && fallbackModel && model !== fallbackModel) {
+        Logger.log(`⚠️ Model ${model} không dùng được (404), chuyển sang ${fallbackModel}`);
+        model = fallbackModel;
+        url = urlFor(model);
+        response = UrlFetchApp.fetch(url, options);
+      }
       if (response.getResponseCode() === 400 && body.labels && /label/i.test(response.getContentText())) {
         delete body.labels;                       // Vertex không nhận nhãn → gửi lại không nhãn
         options.payload = JSON.stringify(body);
@@ -74,7 +83,7 @@ function callVertexAIGemini_(prompt, model, nhiemVu) {
  * Hàm dùng để test nhanh các model khác nhau thông qua hàm callVertexAIGemini_ sẵn có.
  */
 function testMyGeminiModel() {
-  const MODEL_TO_TEST = "gemini-2.5-flash"; 
+  const MODEL_TO_TEST = CONFIG.VERTEX_MODEL;
   
   // Prompt test ngắn gọn
   const testPrompt = "Xin chào! Bạn có thể giúp mình dự báo thời tiết Hà Nội tối nay được không?";

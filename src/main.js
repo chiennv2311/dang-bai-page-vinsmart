@@ -54,8 +54,10 @@ const CONFIG = {
   // Không đặt #VinhomesSmartCity ở đây: code dựa vào hashtag đó để biết bài thuộc Smart City hay không.
   SALE_OTHER_HASHTAGS: "#ChuyenNhuongChungCu #CanHoHaNoi #MaiBDS",
 
-  // Model Vertex AI
-  VERTEX_MODEL: "gemini-2.5-flash",
+  // Model Vertex AI soạn tin (bán + thuê). Sheet "CONFIG" khoá VERTEX_MODEL ghi đè được.
+  // 01/01/2027: chuyển sang Flash-Lite để giảm chi phí (theo lời anh Chiến). Model này bị gỡ (404) thì tự dùng model dự phòng.
+  VERTEX_MODEL: "gemini-2.5-flash-lite",
+  VERTEX_FALLBACK_MODEL: "gemini-2.5-flash",
   
   // Chế độ đăng bài:
   // false = Xử lý xong để DRAFTED, đợi tích Approve trên Sheet mới đăng
@@ -86,6 +88,11 @@ const LAST_SPLIT_LISTING_KEY = "LAST_SPLIT_LISTING_AT";
  * Đọc tham số nghiệp vụ từ sheet "CONFIG" (A = khoá, B = giá trị).
  * Không có sheet hoặc không có khoá thì dùng giá trị mặc định trong code.
  */
+/** Model soạn tin: sheet CONFIG (khoá VERTEX_MODEL) nếu có, không thì CONFIG.VERTEX_MODEL. */
+function getVertexModel_() {
+  return String(getSheetConfig_("VERTEX_MODEL", CONFIG.VERTEX_MODEL) || CONFIG.VERTEX_MODEL).trim();
+}
+
 function getSheetConfig_(key, fallback) {
   try {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("CONFIG");
@@ -715,7 +722,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-ban");
+  const response = callVertexAIGemini_(prompt, getVertexModel_(), "bds-soan-tin-ban");
 
   let textResult = "";
   if (typeof response === "string") {
@@ -873,7 +880,7 @@ ${knowledgeBase}
 ${rawText}
 """`;
 
-  const response = callVertexAIGemini_(prompt, CONFIG.VERTEX_MODEL, "bds-soan-tin-thue");
+  const response = callVertexAIGemini_(prompt, getVertexModel_(), "bds-soan-tin-thue");
   let textResult = "";
   if (typeof response === "string") {
     textResult = response;
